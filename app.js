@@ -141,7 +141,7 @@ const mic = (sel) => `<button type="button" class="iconbtn mic" aria-label="Say 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const QA = { subject: '', type: 'other', due: '', manual: {}, title: '' };
 function classList() {
-  const names = S.settings.schedule.map((p) => p.name.trim()).filter((n) => n && !/homeroom|lunch|school out|break|recess|advisory/i.test(n));
+  const names = S.settings.schedule.filter((c) => !c.archived).map((p) => p.name.trim()).filter((n) => n && !/homeroom|lunch|school out|break|recess|advisory/i.test(n));
   return [...new Set(names)];
 }
 function dueFromText(t) {
@@ -262,10 +262,11 @@ function dueChip(due) {
   if (diff <= 7) return `<span class="chip c-blue">${name}</span>`;
   return `<span class="chip c-gray">${new Date(due + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>`;
 }
+const activeClasses = () => S.settings.schedule.filter((c) => !c.archived);
 const classDays = (p) => (p.days && p.days.length ? p.days : [1, 2, 3, 4, 5]);
 function classesOn(dateStr) {
   const wd = new Date(dateStr + 'T00:00').getDay();
-  return S.settings.schedule.filter((p) => classDays(p).includes(wd)).sort((a, b) => toMin(a.time) - toMin(b.time));
+  return activeClasses().filter((p) => classDays(p).includes(wd)).sort((a, b) => toMin(a.time) - toMin(b.time));
 }
 function nowNext() {
   const sched = classesOn(todayStr());
@@ -728,7 +729,8 @@ function teacherLine(subject) {
   return `<div class="row wrap small" style="gap:8px;color:#334155">${I(IC.school, 16)} ${esc(c.teacher || 'Teacher')}${c.email ? ` <a class="chip c-blue" href="mailto:${esc(c.email)}?subject=${encodeURIComponent(subject)}">${I(IC.mail, 14)} Email</a>` : ''}${c.phone ? ` <a class="chip c-gray" href="tel:${esc(c.phone)}">${I(IC.phone, 14)} Call</a>` : ''}</div>`;
 }
 V.classes = () => {
-  const list = S.settings.schedule.slice().sort((a, b) => toMin(a.time) - toMin(b.time));
+  const list = activeClasses().sort((a, b) => toMin(a.time) - toMin(b.time));
+  const arch = S.settings.schedule.filter((c) => c.archived);
   return `<div class="row between wrap" style="gap:12px"><div><div class="sub">Tap anything to change it</div><h1 class="title">Classes</h1></div><button class="btn" data-a="cls-add">${I(IC.plus, 20)} Add a class</button></div>
   <div class="clsgrid">${list.length ? list.map((c) => {
     const due = S.tasks.filter((t) => t.subject.toLowerCase() === c.name.toLowerCase());
@@ -743,12 +745,18 @@ V.classes = () => {
         ${c.email ? `<a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none" href="mailto:${esc(c.email)}">${I(IC.mail, 18)} Email teacher</a>` : ''}
         ${c.phone ? `<a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none" href="tel:${esc(c.phone)}">${I(IC.phone, 18)} Call</a>` : ''}
         <a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:#DC2626" href="#record" data-cls-hint="${c.id}">${I(IC.rec, 18)} Record</a>
-        <button class="btn ghost sm" data-a="cls-del" data-id="${c.id}" style="margin-left:auto">Delete</button></div>
+        <button class="btn ghost sm" data-a="cls-arch" data-id="${c.id}" style="margin-left:auto">Archive</button><button class="btn ghost sm" data-a="cls-del" data-id="${c.id}">Delete</button></div>
       ${S.lectures.filter((x) => x.classId === c.id).length ? `<div class="row wrap" style="gap:6px"><span class="small muted">Recordings:</span>${S.lectures.filter((x) => x.classId === c.id).sort((a, b) => b.date - a.date).slice(0, 4).map((x) => `<button class="chip c-blue" style="border:0" data-a="lec-open" data-id="${x.id}">${new Date(x.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</button>`).join('')}</div>` : ''}
       ${(() => { const at = S.attachments.filter((a) => a.classId === c.id).sort((a, b) => b.date - a.date); return `<div class="f">Files${at.length ? ' (' + at.length + ')' : ''}<div class="row wrap" style="gap:8px;align-items:center">${at.slice(0, 5).map((a) => attTile(a, true)).join('')}${at.length > 5 ? `<button class="chip c-blue" style="border:0;min-height:36px" data-a="att-all" data-cls="${c.id}">See all ${at.length}</button>` : ''}${attAddButtons(c.id)}</div></div>`; })()}
       ${due.length ? `<div class="list">${due.map((t) => `<div class="row between" style="gap:8px"><span style="font-weight:600">${esc(t.title)}</span>${dueChip(t.due)}</div>`).join('')}</div>` : '<div class="small muted">No homework for this class.</div>'}
     </div>`;
-  }).join('') : '<div class="empty">No classes yet. Tap "Add a class".</div>'}</div>`;
+  }).join('') : `<div class="empty">${arch.length ? 'No current classes. Tap "Add a class" for the new semester.' : 'No classes yet. Tap "Add a class".'}</div>`}</div>
+  ${list.length ? `<div><button class="btn ghost sm" data-a="cls-arch-all">New semester: archive all classes</button></div>` : ''}
+  ${arch.length ? `<div class="card" style="gap:8px"><h2>Archived classes (${arch.length})</h2><div class="small muted">Hidden from the schedule. Homework, recordings, files and notes are kept.</div>
+    <div class="list">${arch.map((c) => { const nf = S.attachments.filter((a) => a.classId === c.id).length, nr = S.lectures.filter((x) => x.classId === c.id).length, nh = S.tasks.filter((t) => t.subject.toLowerCase() === c.name.toLowerCase()).length;
+      return `<div class="item" style="flex-wrap:wrap;gap:10px"><span class="n">${esc(c.name)}<br><span class="small muted" style="font-weight:500">${esc(c.term || '')}${c.term ? ' · ' : ''}${c.teacher ? esc(c.teacher) + ' · ' : ''}${nh} homework · ${nr} recordings · ${nf} files</span></span>
+        ${nf ? `<button class="btn soft sm" data-a="att-all" data-cls="${c.id}">Files</button>` : ''}${nr ? `<a class="btn soft sm" style="display:inline-flex;align-items:center;text-decoration:none" href="#lectures">Recordings</a>` : ''}
+        <button class="btn sm" data-a="cls-restore" data-id="${c.id}">Restore</button><button class="btn ghost sm" data-a="cls-del" data-id="${c.id}">Delete</button></div>`; }).join('')}</div></div>` : ''}`;
 };
 
 // ---------- class recording ----------
@@ -860,7 +868,7 @@ function recTranscriptHTML() {
 }
 V.record = () => {
   if (REC.saving) {
-    const cls = S.settings.schedule.slice().sort((a, b) => toMin(a.time) - toMin(b.time));
+    const cls = activeClasses().sort((a, b) => toMin(a.time) - toMin(b.time));
     const guess = REC.classHint || (nowNext().now && nowNext().now.id) || '';
     if (!REC.pickClass) REC.pickClass = guess;
     return `<div class="card" style="max-width:760px;width:100%;align-self:center;gap:14px">
@@ -950,7 +958,7 @@ function openAttDetail(a) {
   const [k] = attKind(a);
   showOverlay(`<div class="row between"><h2 class="title" style="font-size:22px;word-break:break-word">${esc(a.name)}</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
     ${isImg(a) ? `<img src="${attUrl(a)}" alt="${esc(a.name)}" style="width:100%;max-height:50vh;object-fit:contain;border-radius:12px;background:#F1F5F9">` : `<div class="sub">${k} file · ${fmtSize(a.size || 0)}</div>`}
-    <div class="f">Class<span class="row wrap" style="gap:6px">${S.settings.schedule.map((c) => `<button class="chipbtn ${a.classId === c.id ? 'on' : ''}" data-a="att-move" data-id="${a.id}" data-cls="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chipbtn ${!a.classId ? 'on' : ''}" data-a="att-move" data-id="${a.id}" data-cls="">No class</button></span></div>
+    <div class="f">Class<span class="row wrap" style="gap:6px">${S.settings.schedule.filter((c) => !c.archived || c.id === a.classId).map((c) => `<button class="chipbtn ${a.classId === c.id ? 'on' : ''}" data-a="att-move" data-id="${a.id}" data-cls="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chipbtn ${!a.classId ? 'on' : ''}" data-a="att-move" data-id="${a.id}" data-cls="">No class</button></span></div>
     <div class="row wrap" style="gap:10px"><button class="btn" data-a="att-view" data-id="${a.id}">Open</button><button class="btn ghost" data-a="att-share" data-id="${a.id}">Share</button><button class="btn ghost" data-a="att-del" data-id="${a.id}" style="margin-left:auto">Delete</button></div>`);
   document.querySelector('.overlay .card').style.maxWidth = '720px';
 }
@@ -959,7 +967,7 @@ V.files = () => {
   const list = S.attachments.filter((a) => f === 'all' || (f === 'none' ? !a.classId : a.classId === f)).sort((a, b) => b.date - a.date);
   const target = f !== 'all' && f !== 'none' ? f : '';
   return `<div class="row between wrap" style="gap:12px"><div><div class="sub">Worksheets, photos, PDFs and more</div><h1 class="title">Files</h1></div><div class="row wrap" style="gap:8px">${attAddButtons(target)}</div></div>
-    <div class="row wrap" style="gap:8px"><button class="chipbtn ${f === 'all' ? 'on' : ''}" data-a="att-filter" data-v="all">All (${S.attachments.length})</button>${S.settings.schedule.map((c) => { const n = S.attachments.filter((a) => a.classId === c.id).length; return `<button class="chipbtn ${f === c.id ? 'on' : ''}" data-a="att-filter" data-v="${c.id}">${esc(c.name)}${n ? ' (' + n + ')' : ''}</button>`; }).join('')}<button class="chipbtn ${f === 'none' ? 'on' : ''}" data-a="att-filter" data-v="none">No class</button></div>
+    <div class="row wrap" style="gap:8px"><button class="chipbtn ${f === 'all' ? 'on' : ''}" data-a="att-filter" data-v="all">All (${S.attachments.length})</button>${S.settings.schedule.filter((c) => !c.archived || c.id === f).map((c) => { const n = S.attachments.filter((a) => a.classId === c.id).length; return `<button class="chipbtn ${f === c.id ? 'on' : ''}" data-a="att-filter" data-v="${c.id}">${esc(c.name)}${n ? ' (' + n + ')' : ''}</button>`; }).join('')}<button class="chipbtn ${f === 'none' ? 'on' : ''}" data-a="att-filter" data-v="none">No class</button></div>
     <div class="attgrid">${list.length ? list.map((a) => attTile(a)).join('') : '<div class="empty" style="grid-column:1/-1">No files here yet. Tap Add file or Take photo.</div>'}</div>`;
 };
 
@@ -1032,7 +1040,7 @@ function lectureView(L) {
   const cls = S.settings.schedule.find((c) => c.id === L.classId);
   const sec = (title, items, extra) => items.length ? `<div class="card"><h2>${title}</h2><ul class="lec">${items.map((t, i) => `<li>${esc(t)}${extra ? extra(t, i) : ''}</li>`).join('')}</ul></div>` : '';
   return `<div class="row wrap" style="gap:12px"><button class="iconbtn" aria-label="Back" data-a="lec-close">${I(IC.back)}</button><div><div class="sub">${new Date(L.date).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} · ${fmtDur(L.ms || 0)} · ${L.chunks.length} lines</div><h1 class="title">${esc(L.title)}</h1></div></div>
-    <div class="row wrap" style="gap:8px"><span class="sub">Class:</span>${S.settings.schedule.map((c) => `<button class="chipbtn ${L.classId === c.id ? 'on' : ''}" data-a="lec-class" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chipbtn ${!L.classId ? 'on' : ''}" data-a="lec-class" data-id="">None</button></div>
+    <div class="row wrap" style="gap:8px"><span class="sub">Class:</span>${S.settings.schedule.filter((c) => !c.archived || c.id === L.classId).map((c) => `<button class="chipbtn ${L.classId === c.id ? 'on' : ''}" data-a="lec-class" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chipbtn ${!L.classId ? 'on' : ''}" data-a="lec-class" data-id="">None</button></div>
     ${playerHTML(L)}
     ${txPanelHTML(L)}
     <div class="grid2">
@@ -1479,6 +1487,9 @@ document.addEventListener('click', (e) => {
     case 'cls-add': { const c = { id: uid(), name: 'New class', time: '08:00', end: '', days: [1, 2, 3, 4, 5] }; S.settings.schedule.push(c); save(); render();
       setTimeout(() => { const i = document.querySelector(`[data-cls="${c.id}"][data-f=name]`); if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); i.select(); } }, 50); break; }
     case 'cls-day': { const c = S.settings.schedule.find((x) => x.id === el.dataset.id); const d = +el.dataset.d; const cur = classDays(c).slice(); c.days = cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].sort(); if (!c.days.length) c.days = [d]; save(); const on = c.days.includes(d); el.classList.toggle('on', on); el.setAttribute('aria-pressed', on); break; }
+    case 'cls-arch': { const c = S.settings.schedule.find((x) => x.id === el.dataset.id); c.archived = true; c.term = c.term || ('Archived ' + new Date().toLocaleDateString(undefined, { month: 'short', year: 'numeric' })); save(); toast(c.name + ' archived'); render(); break; }
+    case 'cls-restore': { const c = S.settings.schedule.find((x) => x.id === el.dataset.id); c.archived = false; c.term = ''; save(); toast(c.name + ' restored'); render(); break; }
+    case 'cls-arch-all': if (confirmLite(el)) { const t = 'Archived ' + new Date().toLocaleDateString(undefined, { month: 'short', year: 'numeric' }); activeClasses().forEach((c) => { c.archived = true; c.term = t; }); save(); toast('All classes archived. Add the new ones!'); render(); } break;
     case 'cls-del': if (confirmLite(el)) { S.settings.schedule = S.settings.schedule.filter((x) => x.id !== el.dataset.id); save(); render(); } break;
     case 'cls-hw': { const cc = el.dataset.id && S.settings.schedule.find((x) => x.id === el.dataset.id); openAddHW(cc ? cc.name : el.dataset.name); break; }
     case 'clockstyle': S.settings.clockStyle = el.dataset.v; save(); render(); break;
