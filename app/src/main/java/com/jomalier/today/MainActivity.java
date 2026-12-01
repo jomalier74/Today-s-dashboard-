@@ -834,6 +834,22 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void deleteAttachment(String file) { File f = new File(attDir(), file); if (f.exists()) f.delete(); }
 
+        /** Opens an AI app (Claude, Gemini, ChatGPT) with the text ready to send. Falls back to the share menu. */
+        @JavascriptInterface
+        public void shareText(String pkg, String text) {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_TEXT, text);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    if (pkg != null && !pkg.isEmpty()) { Intent p = new Intent(i); p.setPackage(pkg); startActivity(p); return; }
+                } catch (Exception ignored) { }
+                try { Intent ch = Intent.createChooser(i, "Open with"); ch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(ch); }
+                catch (Exception e) { Toast.makeText(MainActivity.this, "Copied. Paste it into the AI app.", Toast.LENGTH_LONG).show(); }
+            });
+        }
+
         @JavascriptInterface
         public String version() {
             try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; }

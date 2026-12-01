@@ -979,7 +979,14 @@ V.files = () => {
 
 // ---------- AI tutor (Claude) ----------
 const AI_KEY = 'today.ai.v1';   // kept only on this device, never synced
-let AI = lsGet(AI_KEY) || { key: '', model: 'claude-haiku-5-5', pin: '' };
+const PROVIDERS = {
+  claude: { name: 'Claude', console: 'console.anthropic.com', models: [['claude-haiku-5-5', 'Claude Haiku 5.5 (fast, lower cost)'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5 (smarter)']], pkg: 'com.anthropic.claude', web: 'https://claude.ai/new' },
+  gemini: { name: 'Gemini', console: 'aistudio.google.com', models: [['gemini-3.8-flash', 'Gemini 3.8 Flash (fast)'], ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite (lowest cost)'], ['gemini-4-argon', 'Gemini 4 Argon (most capable)']], pkg: 'com.google.android.apps.bard', web: 'https://gemini.google.com/app' },
+  openai: { name: 'ChatGPT', console: 'platform.openai.com', models: [['gpt-6.1-terra', 'GPT-6.1 Terra (lower cost)'], ['gpt-6.2-sol', 'GPT-6.2 Sol (everyday)'], ['gpt-6.2-astra', 'GPT-6.2 Astra (most capable)']], pkg: 'com.openai.chatgpt', web: 'https://chatgpt.com/' }
+};
+let AI = lsGet(AI_KEY) || {};
+if (!AI.keys) AI = { provider: 'claude', keys: { claude: AI.key || '', gemini: '', openai: '' }, models: { claude: AI.model || 'claude-haiku-5-5', gemini: 'gemini-3.8-flash', openai: 'gpt-6.1-terra' }, pin: AI.pin || '' };
+const aiReady = () => !!(AI.keys[AI.provider] || '').trim();
 const saveAI = () => lsSet(AI_KEY, AI);
 const TUT = { classId: '', src: 'latest', msgs: [], busy: false, mode: '', err: '', quizDeck: null, attempt: '' };
 const TUTOR_RULES = `You are a warm, motivating study coach and tutor for a high school student with ADHD. Your job is to help him LEARN and to keep him moving toward his goals. You never do his work for him.
@@ -1042,33 +1049,71 @@ const MODES = {
   cards: { label: 'Make flashcards', color: '#DB2777', prompt: 'Make flashcards of the key terms from this class using the make_flashcards tool, then tell me how to practice them.' }
 };
 function inClassNow() { const nn = nowNext(); return nn.now ? nn : null; }
-async function tutorSend(userText, shown) {
-  if (!AI.key) { toast('Add the Claude API key in Settings first'); return; }
-  TUT.msgs.push({ role: 'user', content: userText, hidden: shown || '' }); TUT.busy = true; TUT.err = ''; render();
-  try {
-    for (let step = 0; step < 4; step++) {
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-api-key': AI.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify({ model: AI.model || 'claude-haiku-5-5', max_tokens: 900, system: TUTOR_RULES + '\n\n' + tutorContext(), tools: TUT_TOOLS, messages: TUT.msgs.map((m) => ({ role: m.role, content: m.content })) })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error((data.error && data.error.message) || ('Error ' + res.status));
-      TUT.msgs.push({ role: 'assistant', content: data.content });
-      if (data.stop_reason !== 'tool_use') break;
-      const results = data.content.filter((b) => b.type === 'tool_use').map((b) => ({ type: 'tool_result', tool_use_id: b.id, content: runTutorTool(b.name, b.input) }));
-      TUT.msgs.push({ role: 'user', content: results });
+function geminiSchema(o) {
+  if (Array.isArray(o)) return o.map(geminiSchema);
+  if (o && typeof o === 'object') { const r = {}; for (const k in o) r[k] = k === 'type' ? String(o[k]).toUpperCase() : geminiSchema(o[k]); return r; }
+  return o;
+}
+async function aiTurn(system, hist, useTools) {
+  const p = AI.provider, key = AI.keys[p], model = AI.models[p];
+  const tools = useTools ? TUT_TOOLS : [];
+  if (p === 'claude') {
+    const msgs = hist.map((m) => ({ role: m.role, content: m.text }));
+    for (let i = 0; i < 4; i++) {
+      const res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+        body: JSON.stringify({ model, max_tokens: 900, system, messages: msgs, ...(tools.length ? { tools } : {}) }) });
+      const d = await res.json(); if (!res.ok) throw new Error((d.error && d.error.message) || ('Error ' + res.status));
+      msgs.push({ role: 'assistant', content: d.content });
+      if (d.stop_reason !== 'tool_use') return d.content.filter((x) => x.type === 'text').map((x) => x.text).join('\n');
+      msgs.push({ role: 'user', content: d.content.filter((x) => x.type === 'tool_use').map((x) => ({ type: 'tool_result', tool_use_id: x.id, content: runTutorTool(x.name, x.input) })) });
     }
-    const last = TUT.msgs[TUT.msgs.length - 1];
-    const reply = Array.isArray(last.content) ? last.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n') : '';
-    S.tutorLog.push({ date: Date.now(), classId: TUT.classId, mode: TUT.mode, q: typeof userText === 'string' ? userText.slice(0, 400) : '', a: reply.slice(0, 600) });
+    return '';
+  }
+  if (p === 'openai') {
+    const msgs = [{ role: 'system', content: system }, ...hist.map((m) => ({ role: m.role, content: m.text }))];
+    for (let i = 0; i < 4; i++) {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+        body: JSON.stringify({ model, messages: msgs, max_completion_tokens: 900, ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) } : {}) }) });
+      const d = await res.json(); if (!res.ok) throw new Error((d.error && d.error.message) || ('Error ' + res.status));
+      const m = d.choices[0].message; msgs.push(m);
+      if (!m.tool_calls || !m.tool_calls.length) return m.content || '';
+      m.tool_calls.forEach((tc) => { let args = {}; try { args = JSON.parse(tc.function.arguments || '{}'); } catch (e) {} msgs.push({ role: 'tool', tool_call_id: tc.id, content: runTutorTool(tc.function.name, args) }); });
+    }
+    return '';
+  }
+  // gemini
+  const contents = hist.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.text }] }));
+  for (let i = 0; i < 4; i++) {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 900 }, ...(tools.length ? { tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: geminiSchema(t.input_schema) })) }] } : {}) }) });
+    const d = await res.json(); if (!res.ok) throw new Error((d.error && d.error.message) || ('Error ' + res.status));
+    const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
+    const calls = parts.filter((x) => x.functionCall);
+    contents.push({ role: 'model', parts });
+    if (!calls.length) return parts.filter((x) => x.text).map((x) => x.text).join('\n');
+    contents.push({ role: 'user', parts: calls.map((c) => ({ functionResponse: { name: c.functionCall.name, response: { result: runTutorTool(c.functionCall.name, c.functionCall.args || {}) } } })) });
+  }
+  return '';
+}
+async function tutorSend(userText, shown) {
+  if (!aiReady()) { toast('Add an AI key in Settings first'); return; }
+  TUT.msgs.push({ role: 'user', text: userText, hidden: shown || '' }); TUT.busy = true; TUT.err = ''; render();
+  try {
+    const reply = await aiTurn(TUTOR_RULES + '\n\n' + tutorContext(), TUT.msgs.map((m) => ({ role: m.role, text: m.text })), true);
+    TUT.msgs.push({ role: 'assistant', text: reply || '(no answer, try again)' });
+    S.tutorLog.push({ date: Date.now(), classId: TUT.classId, mode: TUT.mode, ai: PROVIDERS[AI.provider].name, q: String(userText).slice(0, 400), a: (reply || '').slice(0, 600) });
     if (S.tutorLog.length > 300) S.tutorLog = S.tutorLog.slice(-300);
     addPoints(2); save();
   } catch (e) {
-    TUT.err = /401|invalid x-api-key|authentication/i.test(e.message) ? 'The API key was not accepted. Check it in Settings.' : /Failed to fetch|NetworkError/i.test(e.message) ? 'No internet connection.' : e.message;
+    TUT.err = /401|403|invalid|api key|API_KEY|authentication|permission/i.test(e.message) ? 'The ' + PROVIDERS[AI.provider].name + ' key was not accepted. Check it in Settings.' : /Failed to fetch|NetworkError/i.test(e.message) ? 'No internet connection.' : e.message;
     TUT.msgs.pop();
   }
   TUT.busy = false; if (route === 'tutor') { render(); const b = document.getElementById('tutchat'); if (b) b.scrollTop = b.scrollHeight; }
+}
+function freeAskText(modeKey) {
+  const att = (document.getElementById('tutattempt') || {}).value || '';
+  const ctx = tutorContext().slice(0, 9000);
+  return TUTOR_RULES.replace(/\nTOOLS[\s\S]*$/, '') + '\n\n' + ctx + '\n\nMY REQUEST: ' + (MODES[modeKey] || MODES.explain).prompt + (att.trim() ? '\n\nMy attempt:\n' + att : '');
 }
 function runTutorTool(name, input) {
   if (name === 'make_flashcards') {
@@ -1082,12 +1127,16 @@ function runTutorTool(name, input) {
   }
   return 'Unknown tool';
 }
+function freeButtonsHTML() {
+  return `<div class="row wrap" style="gap:8px;margin-top:6px">${Object.entries(PROVIDERS).map(([k, p]) => `<button class="btn soft sm" data-a="free-ask" data-p="${k}">Ask ${p.name} app</button>`).join('')}</div>
+    <div class="small muted">Tip: write your attempt in the box first if you want it checked.</div>`;
+}
 function mdLite(t) { return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^\s*[-•]\s+/gm, '• ').replace(/\n/g, '<br>'); }
 function chatHTML() {
   const rows = [];
   TUT.msgs.forEach((m) => {
-    if (m.role === 'user' && typeof m.content === 'string') rows.push(`<div class="bub me">${esc(m.hidden || m.content)}</div>`);
-    if (m.role === 'assistant') { const t = m.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(); if (t) rows.push(`<div class="bub ai">${mdLite(t)}</div>`); }
+    if (m.role === 'user') rows.push(`<div class="bub me">${esc(m.hidden || m.text)}</div>`);
+    if (m.role === 'assistant' && (m.text || '').trim()) rows.push(`<div class="bub ai">${mdLite(m.text.trim())}</div>`);
   });
   if (TUT.busy) rows.push('<div class="bub ai typing"><i></i><i></i><i></i></div>');
   return rows.join('') || '<div class="empty">Pick a class and a button to start. Or just ask a question.</div>';
@@ -1095,9 +1144,15 @@ function chatHTML() {
 V.tutor = () => {
   const nn = inClassNow();
   if (nn) return `${header('AI Tutor', 'Your study coach')}<div class="card" style="align-items:center;text-align:center;padding:40px;gap:12px">${I(IC.lock, 44)}<h2 class="title">In class now</h2><div class="sub" style="font-size:18px">Focus on ${esc(nn.now.name)}. The tutor opens after class at ${m2t(nn.end)}.</div><a class="btn" href="#record" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none">${I(IC.rec, 20)} Record this class instead</a></div>`;
-  if (!AI.key) return `${header('AI Tutor', 'Your study coach, powered by Claude')}<div class="card" style="gap:12px;max-width:760px"><h2>Set up the tutor (a parent does this once)</h2>
-    <ol style="margin:0;padding-left:20px;line-height:1.7;font-size:16px"><li>Go to <b>console.anthropic.com</b> and create an account.</li><li>Create an <b>API key</b> and set a <b>monthly spending limit</b>.</li><li>Paste the key in <b>Settings → AI Tutor</b> on this tablet.</li></ol>
-    <a class="btn" href="#settings" style="display:inline-flex;align-items:center;text-decoration:none;align-self:flex-start">Open Settings</a></div>`;
+  if (!aiReady()) {
+    const cls0 = activeClasses(); if (!TUT.classId && cls0.length) TUT.classId = cls0[0].id;
+    return `${header('AI Tutor', 'Your study coach')}
+    <div class="row wrap" style="gap:8px"><span class="sub">Class:</span>${cls0.map((c) => `<button class="chipbtn ${TUT.classId === c.id ? 'on' : ''}" data-a="tut-class" data-id="${c.id}">${esc(c.name)}</button>`).join('')}</div>
+    <div class="grid2"><div class="card" style="gap:10px"><h2>Free: ask your AI app</h2><div class="small muted">Opens the app with the tutor rules and this class's notes already filled in. Uses your free or paid account in that app.</div>${freeButtonsHTML()}</div>
+    <div class="card" style="gap:12px"><h2>Built-in tutor (a parent sets this up once)</h2>
+    <ol style="margin:0;padding-left:20px;line-height:1.7;font-size:16px"><li>Pick an AI in <b>Settings → AI Tutor</b>: Claude, Gemini or ChatGPT.</li><li>Create an <b>API key</b> on that company's site and set a <b>spending limit</b>.</li><li>Paste the key and tap <b>Test connection</b>.</li></ol>
+    <a class="btn" href="#settings" style="display:inline-flex;align-items:center;text-decoration:none;align-self:flex-start">Open Settings</a></div></div>`;
+  }
   const cls = activeClasses().sort((a, b) => toMin(a.time) - toMin(b.time));
   if (!TUT.classId && cls.length) { const ln = S.lectures.slice().sort((a, b) => b.date - a.date)[0]; TUT.classId = (ln && cls.find((c) => c.id === ln.classId) ? ln.classId : cls[0].id); }
   const lecs = S.lectures.filter((x) => x.classId === TUT.classId).sort((a, b) => b.date - a.date);
@@ -1113,7 +1168,8 @@ V.tutor = () => {
         <div class="modegrid">${Object.entries(MODES).map(([k, m]) => `<button class="mode" style="background:${m.color};min-height:72px" data-a="tut-mode" data-m="${k}" ${TUT.busy ? 'disabled' : ''}><b style="font-size:17px">${m.label}</b></button>`).join('')}</div>
         <label class="f">Your attempt (for "Check my answer")<textarea id="tutattempt" style="min-height:90px" placeholder="Write your answer or your work here first…">${esc(TUT.attempt)}</textarea></label>
         ${qd ? `<button class="btn green" data-a="tut-quiz">Start quiz: ${esc(qd.name)}</button>` : ''}
-        <div class="small muted">The tutor helps you learn. It gives hints and checks your work, but it won't do your homework for you.</div>
+        <div class="small muted">The tutor helps you learn. It gives hints and checks your work, but it won't do your homework for you. Using ${esc(PROVIDERS[AI.provider].name)}.</div>
+        <details><summary class="small" style="cursor:pointer;min-height:32px;font-weight:700">Or open it in your AI app</summary>${freeButtonsHTML()}</details>
       </div>
       <div class="card" style="gap:10px;min-height:0">
         <div class="chat" id="tutchat">${chatHTML()}</div>
@@ -1458,12 +1514,15 @@ V.settings = () => {
     <div class="card" style="gap:10px"><h2>Goals</h2><div class="small muted">What he wants to achieve. The AI tutor uses these to motivate him.</div>
       <div class="list">${S.settings.goals.map((g, i) => `<div class="item"><span class="n">${esc(g)}</span><button class="iconbtn" aria-label="Remove goal" data-a="goal-del" data-i="${i}">${I(IC.x, 16)}</button></div>`).join('') || '<div class="small muted">No goals yet.</div>'}</div>
       <div class="row" style="gap:8px"><input type="text" id="goalin" placeholder="e.g. Get a B+ in Biology this semester">${mic('#goalin')}<button class="btn sm" data-a="goal-add">Add</button></div></div>
-    <div class="card" style="gap:10px"><h2>AI Tutor (Claude)</h2><div class="small muted">The key is saved only on this device. Set a monthly spending limit at console.anthropic.com.</div>
-      <label class="f">Claude API key<input type="password" id="aikey" value="${esc(AI.key)}" placeholder="sk-ant-…" autocomplete="off"></label>
-      <label class="f">Model<select id="aimodel"><option value="claude-haiku-5-5" ${AI.model === 'claude-haiku-5-5' ? 'selected' : ''}>Claude Haiku 5.5 (fast, lower cost)</option><option value="claude-sonnet-5-5" ${AI.model === 'claude-sonnet-5-5' ? 'selected' : ''}>Claude Sonnet 5.5 (smarter, costs more)</option></select></label>
+    ${(() => { const pv = (document.getElementById('aiprov') || {}).value || AI.provider; const P = PROVIDERS[pv]; const cur = AI.models[pv]; const preset = P.models.some((m) => m[0] === cur);
+      return `<div class="card" style="gap:10px"><h2>AI Tutor</h2><div class="small muted">Keys are saved only on this device. Set a monthly spending limit on the company's site.</div>
+      <label class="f">AI<select id="aiprov" data-a="ai-prov">${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}" ${pv === k ? 'selected' : ''}>${p.name}${AI.keys[k] ? ' ✓' : ''}</option>`).join('')}</select></label>
+      <label class="f">${P.name} API key <span class="small muted">(get it at ${P.console})</span><input type="password" id="aikey" value="${esc(AI.keys[pv] || '')}" autocomplete="off"></label>
+      <label class="f">Model<select id="aimodel">${P.models.map(([v, n]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label class="f">Or another model ID (optional)<input type="text" id="aimodelc" value="${preset ? '' : esc(cur || '')}" placeholder="leave empty to use the list"></label>
       <label class="f">Parent PIN (to see tutor history)<input type="password" id="aipin" inputmode="numeric" placeholder="${AI.pin ? 'PIN set. Type to change' : '4 digits'}"></label>
-      <div class="row wrap" style="gap:8px"><button class="btn sm" data-a="ai-save">Save</button><button class="btn ghost sm" data-a="ai-test">Test connection</button></div>
-      <div class="row" style="gap:8px"><input type="password" id="pinin" inputmode="numeric" placeholder="PIN" style="width:120px"><button class="btn ghost sm" data-a="ai-log">See tutor history</button></div></div>
+      <div class="row wrap" style="gap:8px"><button class="btn sm" data-a="ai-save">Save and use ${P.name}</button><button class="btn ghost sm" data-a="ai-test">Test connection</button></div>
+      <div class="row" style="gap:8px"><input type="password" id="pinin" inputmode="numeric" placeholder="PIN" style="width:120px"><button class="btn ghost sm" data-a="ai-log">See tutor history</button></div></div>`; })()}
     <div class="card"><h2>Data</h2><div class="sub">App version: <b>${window.Android && window.Android.version ? esc(window.Android.version()) : 'web'}</b></div><div class="small muted">Everything is saved on this device${SYNC.key ? ' and synced' : ''}.</div>
       <button class="btn sm" data-a="clearexamples">Remove all examples</button>
       <div class="small muted">Clears all example homework, flashcards and classes in one go. Then add his real classes above.</div>
@@ -1605,8 +1664,16 @@ document.addEventListener('click', (e) => {
       tutorSend(MODES[m].prompt + (m === 'check' ? '\n\nMy attempt:\n' + att : '') + (m === 'hint' && att.trim() ? '\n\nWhat I tried:\n' + att : ''), MODES[m].label + (att.trim() && (m === 'check' || m === 'hint') ? ': ' + att.trim().slice(0, 140) : ''));
       break;
     }
-    case 'ai-save': { AI.key = (document.getElementById('aikey').value || '').trim(); AI.model = document.getElementById('aimodel').value; const p = (document.getElementById('aipin').value || '').trim(); if (p) AI.pin = p; saveAI(); toast('Tutor settings saved'); render(); break; }
-    case 'ai-test': { if (!AI.key) { toast('Save a key first'); break; } toast('Testing…'); fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': AI.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify({ model: AI.model, max_tokens: 20, messages: [{ role: 'user', content: 'Say: ready' }] }) }).then((r) => r.json().then((d) => toast(r.ok ? 'Connected! The tutor is ready.' : 'Problem: ' + ((d.error && d.error.message) || r.status)))).catch(() => toast('No internet connection')); break; }
+    case 'ai-save': { const pv = document.getElementById('aiprov').value; AI.provider = pv; AI.keys[pv] = (document.getElementById('aikey').value || '').trim(); const cm = (document.getElementById('aimodelc').value || '').trim(); AI.models[pv] = cm || document.getElementById('aimodel').value; const p = (document.getElementById('aipin').value || '').trim(); if (p) AI.pin = p; saveAI(); toast('Tutor settings saved'); render(); break; }
+    case 'free-ask': {
+      const pv = PROVIDERS[el.dataset.p]; const text = freeAskText('explain');
+      if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+      if (window.Android && window.Android.shareText) { window.Android.shareText(pv.pkg, text); toast('Opening ' + pv.name + '…'); }
+      else { window.open(pv.web, '_blank'); toast('Copied. Paste it into ' + pv.name); }
+      break;
+    }
+    case 'ai-test': { if (!aiReady()) { toast('Save a key first'); break; } toast('Testing ' + PROVIDERS[AI.provider].name + '…'); aiTurn('Reply with one word.', [{ role: 'user', text: 'Say: ready' }], false).then(() => toast('Connected! The tutor is ready.')).catch((e) => toast('Problem: ' + e.message)); break; }
+    case 'ai-prov': render(); break;
     case 'ai-log': { const inp = document.getElementById('pinin'); if (!AI.pin || (inp && inp.value === AI.pin)) { showOverlay(`<div class="row between"><h2 class="title">Tutor history</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div><div class="list" style="max-height:60vh;overflow:auto">${S.tutorLog.slice().reverse().map((x) => `<div class="item" style="flex-direction:column;align-items:flex-start;gap:4px"><span class="small muted">${new Date(x.date).toLocaleString()} · ${esc((S.settings.schedule.find((c) => c.id === x.classId) || { name: '' }).name)} · ${esc(x.mode || 'chat')}</span><b style="font-size:14px">${esc(x.q)}</b><span class="small">${esc(x.a)}</span></div>`).join('') || '<div class="empty">No tutor sessions yet.</div>'}</div>`); } else toast('Wrong PIN'); break; }
     case 'goal-add': { const i = document.getElementById('goalin'); const v = (i.value || '').trim(); if (v) { S.settings.goals.push(v); save(); render(); } break; }
     case 'goal-del': S.settings.goals.splice(+el.dataset.i, 1); save(); render(); break;
@@ -1851,6 +1918,7 @@ document.addEventListener('change', (e) => {
   if (el.dataset.set) { const k = el.dataset.set; S.settings[k] = el.type === 'number' ? Math.max(1, +el.value || 1) : el.value; if (['sprintMin', 'breakMin'].includes(k) && !T.running) T.left = null; save(); return; }
   if (el.dataset.list) { S.settings[el.dataset.list] = el.value.split('\n').map((x) => x.trim()).filter(Boolean); save(); return; }
   if (el.dataset.a === 'tut-src') { TUT.src = el.value; return; }
+  if (el.id === 'aiprov') { const v = el.value; render(); const n = document.getElementById('aiprov'); if (n) n.value = v; return; }
   if (el.dataset.cls) { const c = S.settings.schedule.find((x) => x.id === el.dataset.cls); if (c) { const old = c.name; c[el.dataset.f] = el.value.trim(); if (el.dataset.f === 'name' && old !== c.name) S.tasks.forEach((t) => { if (t.subject === old) t.subject = c.name; }); save(); if (['email', 'phone'].includes(el.dataset.f)) render(); } return; }
   if (el.dataset.tnotes) { const t = S.tasks.find((x) => x.id === el.dataset.tnotes); if (t) { t.notes = el.value; save(); } return; }
   if (el.dataset.tdue) { const t = S.tasks.find((x) => x.id === el.dataset.tdue); if (t && el.value) { t.due = el.value; save(); render(); } return; }
