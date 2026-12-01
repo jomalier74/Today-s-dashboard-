@@ -24,6 +24,14 @@ import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
+import android.database.Cursor;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.content.ClipData;
+import androidx.core.content.FileProvider;
+import org.json.JSONObject;
 import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
 import android.webkit.JavascriptInterface;
@@ -57,6 +65,9 @@ public class MainActivity extends Activity {
     private SpeechRecognizer fileRecognizer;
     private Runnable afterMicGranted;
     private String player_id = "";
+    private static final int REQ_ATT = 44;
+    private static final int REQ_CAM = 45;
+    private File camFile;
     private static final String HOME = "https://appassets.androidplatform.net/assets/www/index.html#today";
     private WebView web;
 
@@ -67,6 +78,7 @@ public class MainActivity extends Activity {
 
         final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .addPathHandler("/files/", new WebViewAssetLoader.InternalStoragePathHandler(this, attDir()))
                 .build();
 
         web = new WebView(this);
@@ -129,6 +141,31 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_ATT) {
+            if (resultCode != RESULT_OK || data == null) { tx("atterr", ""); return; }
+            final ArrayList<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) { for (int k = 0; k < clip.getItemCount(); k++) uris.add(clip.getItemAt(k).getUri()); }
+            else if (data.getData() != null) uris.add(data.getData());
+            new Thread(() -> { for (Uri u : uris) copyIn(u); }).start();
+            return;
+        }
+        if (requestCode == REQ_CAM) {
+            if (resultCode == RESULT_OK && camFile != null && camFile.exists() && camFile.length() > 0) {
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("file", camFile.getName());
+                    o.put("name", "Photo " + new java.text.SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(new java.util.Date()));
+                    o.put("mime", "image/jpeg");
+                    o.put("size", camFile.length());
+                    tx("att", o.toString());
+                } catch (Exception ignored) { }
+            } else {
+                if (camFile != null) camFile.delete();
+                tx("atterr", "");
+            }
+            return;
+        }
         if (requestCode == REQ_FILE) {
             if (fileCb != null) {
                 Uri u = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
@@ -225,6 +262,37 @@ public class MainActivity extends Activity {
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
             if (afterMicGranted != null) { Runnable r = afterMicGranted; afterMicGranted = null; r.run(); } else beginTranscribe();
         } else tx("error", "The app needs the microphone to record the class. Tap Record again and choose Allow.");
+    }
+
+    private File attDir() { File d = new File(getFilesDir(), "att"); if (!d.exists()) d.mkdirs(); return d; }
+
+    private void copyIn(Uri uri) {
+        String name = "file";
+        long size = 0;
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                int si = c.getColumnIndex(OpenableColumns.SIZE);
+                if (ni >= 0 && c.getString(ni) != null) name = c.getString(ni);
+                if (si >= 0) size = c.getLong(si);
+            }
+        } catch (Exception ignored) { }
+        String mime = getContentResolver().getType(uri);
+        File dest = new File(attDir(), System.currentTimeMillis() + "_" + name.replaceAll("[^A-Za-z0-9._-]", "_"));
+        try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(dest)) {
+            byte[] buf = new byte[65536];
+            int n;
+            long total = 0;
+            while (in != null && (n = in.read(buf)) > 0) { out.write(buf, 0, n); total += n; }
+            JSONObject o = new JSONObject();
+            o.put("file", dest.getName());
+            o.put("name", name);
+            o.put("mime", mime == null ? "" : mime);
+            o.put("size", total > 0 ? total : size);
+            tx("att", o.toString());
+        } catch (Exception e) {
+            tx("atterr", "Could not add " + name);
+        }
     }
 
     private File recDir() { File d = new File(getFilesDir(), "rec"); if (!d.exists()) d.mkdirs(); return d; }
@@ -503,6 +571,72 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void transcribeFile(String id) { runOnUiThread(() -> transcribeFileNow(id)); }
+
+        @JavascriptInterface
+        public void pickAttachment() {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                try { startActivityForResult(i, REQ_ATT); } catch (Exception e) { tx("atterr", "No file picker found."); }
+            });
+        }
+
+        @JavascriptInterface
+        public void takePhoto() {
+            runOnUiThread(() -> {
+                try {
+                    camFile = new File(attDir(), System.currentTimeMillis() + "_photo.jpg");
+                    Uri u = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", camFile);
+                    Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    i.putExtra(MediaStore.EXTRA_OUTPUT, u);
+                    i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(i, REQ_CAM);
+                } catch (Exception e) { tx("atterr", "No camera app found."); }
+            });
+        }
+
+        @JavascriptInterface
+        public void openAttachment(String file, String mime) {
+            runOnUiThread(() -> {
+                try {
+                    File f = new File(attDir(), file);
+                    Uri u = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
+                    Intent v = new Intent(Intent.ACTION_VIEW);
+                    v.setDataAndType(u, (mime == null || mime.isEmpty()) ? "*/*" : mime);
+                    v.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent ch = Intent.createChooser(v, "Open with");
+                    ch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(ch);
+                } catch (Exception e) { Toast.makeText(MainActivity.this, "No app can open this file", Toast.LENGTH_SHORT).show(); }
+            });
+        }
+
+        @JavascriptInterface
+        public void shareAttachment(String file, String mime) {
+            runOnUiThread(() -> {
+                try {
+                    File f = new File(attDir(), file);
+                    Uri u = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
+                    Intent v = new Intent(Intent.ACTION_SEND);
+                    v.setType((mime == null || mime.isEmpty()) ? "*/*" : mime);
+                    v.putExtra(Intent.EXTRA_STREAM, u);
+                    v.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent ch = Intent.createChooser(v, "Share");
+                    ch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(ch);
+                } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
+        public void deleteAttachment(String file) { File f = new File(attDir(), file); if (f.exists()) f.delete(); }
+
+        @JavascriptInterface
+        public String version() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
+        }
 
         @JavascriptInterface
         public boolean isApp() { return true; }

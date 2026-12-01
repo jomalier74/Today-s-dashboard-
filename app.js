@@ -73,6 +73,7 @@ if (!S || S.v !== 1) { S = defaults(); S.tasks = []; S.decks = []; S.settings.sc
 S.events = S.events || [];
 S.notes = S.notes || [];
 S.lectures = S.lectures || [];
+S.attachments = S.attachments || [];
 S.settings.schedule.forEach((c) => { if (!c.id) c.id = uid(); });
 if (!S.cleaned1) {
   const sampleTasks = ['Biology|Chapter 6 test', 'English|Essay draft', 'History|Worksheet 4'];
@@ -111,6 +112,8 @@ const IC = {
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
   rec: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor"/>',
   starf: '<path fill="currentColor" d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+  clip: '<path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/>',
   home: '<path d="M3 11l9-8 9 8v10H3z"/><path d="M9 21v-6h6v6"/>',
   today: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/>',
@@ -392,7 +395,7 @@ function checkAlarms() {
 // ---------- views ----------
 let route = 'today';
 const learnState = { deck: null, mode: null };
-const NAV = [['today', 'Home', IC.home], ['calendar', 'Calendar', IC.today], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['learn', 'Flashcards', IC.learn], ['notes', 'Notes', IC.note], ['lectures', 'Recordings', IC.rec], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
+const NAV = [['today', 'Home', IC.home], ['calendar', 'Calendar', IC.today], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['learn', 'Flashcards', IC.learn], ['notes', 'Notes', IC.note], ['lectures', 'Recordings', IC.rec], ['files', 'Files', IC.clip], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
 
 function header(title, sub) {
   return `<div class="row between wrap"><div><div class="sub">${sub || new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">${title}</h1></div>
@@ -734,6 +737,7 @@ V.classes = () => {
         <a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:#DC2626" href="#record" data-cls-hint="${c.id}">${I(IC.rec, 18)} Record</a>
         <button class="btn ghost sm" data-a="cls-del" data-id="${c.id}" style="margin-left:auto">Delete</button></div>
       ${S.lectures.filter((x) => x.classId === c.id).length ? `<div class="row wrap" style="gap:6px"><span class="small muted">Recordings:</span>${S.lectures.filter((x) => x.classId === c.id).sort((a, b) => b.date - a.date).slice(0, 4).map((x) => `<button class="chip c-blue" style="border:0" data-a="lec-open" data-id="${x.id}">${new Date(x.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</button>`).join('')}</div>` : ''}
+      ${(() => { const at = S.attachments.filter((a) => a.classId === c.id).sort((a, b) => b.date - a.date); return `<div class="f">Files${at.length ? ' (' + at.length + ')' : ''}<div class="row wrap" style="gap:8px;align-items:center">${at.slice(0, 5).map((a) => attTile(a, true)).join('')}${at.length > 5 ? `<button class="chip c-blue" style="border:0;min-height:36px" data-a="att-all" data-cls="${c.id}">See all ${at.length}</button>` : ''}${attAddButtons(c.id)}</div></div>`; })()}
       ${due.length ? `<div class="list">${due.map((t) => `<div class="row between" style="gap:8px"><span style="font-weight:600">${esc(t.title)}</span>${dueChip(t.due)}</div>`).join('')}</div>` : '<div class="small muted">No homework for this class.</div>'}
     </div>`;
   }).join('') : '<div class="empty">No classes yet. Tap "Add a class".</div>'}</div>`;
@@ -803,6 +807,8 @@ function recPause() {
 }
 const fmtDur = (ms) => { const s = Math.floor(ms / 1000); return (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60); };
 window.__tx = (type, text) => {
+  if (type === 'att') { attAdded(text); return; }
+  if (type === 'atterr') { if (text) toast(text); return; }
   if (type === 'aerror') { REC.err = text; REC.running = false; clearInterval(REC.timer); if (route === 'record') render(); return; }
   if (type === 'astate') return;
   if (['fseg', 'fdone', 'ferror', 'fstate', 'pdone', 'perror'].includes(type) || (TX.aloud && (type === 'final' || type === 'partial'))) { txEvent(type, text); return; }
@@ -865,6 +871,52 @@ V.record = () => {
     <div class="card rectx" id="rectx">${recTranscriptHTML()}</div>
     <div class="small muted">Tip: put the tablet near the teacher, screen on. Tap any line to star it. Tap Important! when the teacher says something important.</div>`;
 };
+// ---------- attachments ----------
+const ATT = { classId: '', filter: 'all' };
+const HAS_FILES = () => !!(window.Android && window.Android.pickAttachment);
+const attUrl = (a) => 'https://appassets.androidplatform.net/files/' + encodeURIComponent(a.file);
+const isImg = (a) => /^image\//.test(a.mime || '') || /\.(jpe?g|png|gif|webp|heic)$/i.test(a.name || '');
+function attKind(a) {
+  const n = (a.name || '').toLowerCase(), m = a.mime || '';
+  if (isImg(a)) return ['IMG', '#0D9488'];
+  if (/pdf/.test(m) || n.endsWith('.pdf')) return ['PDF', '#DC2626'];
+  if (/word|document/.test(m) || /\.docx?$/.test(n)) return ['DOC', '#2563EB'];
+  if (/sheet|excel|csv/.test(m) || /\.(xlsx?|csv)$/.test(n)) return ['SHEET', '#16A34A'];
+  if (/presentation|powerpoint/.test(m) || /\.pptx?$/.test(n)) return ['SLIDES', '#EA580C'];
+  if (/^audio\//.test(m)) return ['AUDIO', '#7C3AED']; if (/^video\//.test(m)) return ['VIDEO', '#7C3AED'];
+  return [(n.split('.').pop() || 'FILE').slice(0, 5).toUpperCase(), '#475569'];
+}
+const fmtSize = (b) => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+function attAdded(json) {
+  try { const o = JSON.parse(json); S.attachments.push({ id: uid(), file: o.file, name: o.name, mime: o.mime, size: o.size, classId: ATT.classId || '', date: Date.now() }); save(); toast('Added: ' + o.name); if (!document.querySelector('.overlay')) render(); } catch (e) {}
+}
+function attTile(a, small) {
+  const [k, c] = attKind(a); const cls = S.settings.schedule.find((x) => x.id === a.classId);
+  return `<button class="atttile ${small ? 'sm' : ''}" data-a="att-open" data-id="${a.id}" aria-label="${esc(a.name)}">
+    <span class="attprev" style="${isImg(a) ? '' : 'background:' + c}">${isImg(a) ? `<img src="${attUrl(a)}" alt="" loading="lazy">` : `<b>${esc(k)}</b>`}</span>
+    ${small ? '' : `<span class="attname">${esc(a.name)}</span><span class="small muted">${cls ? esc(cls.name) + ' · ' : ''}${new Date(a.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>`}</button>`;
+}
+function attAddButtons(classId) {
+  if (!HAS_FILES()) return '<span class="small muted">Adding files works in the tablet app.</span>';
+  return `<button class="btn soft sm" data-a="att-pick" data-cls="${classId}" style="display:inline-flex;align-items:center;gap:6px">${I(IC.clip, 18)} Add file</button><button class="btn soft sm" data-a="att-photo" data-cls="${classId}" style="display:inline-flex;align-items:center;gap:6px">${I(IC.camera, 18)} Take photo</button>`;
+}
+function openAttDetail(a) {
+  const [k] = attKind(a);
+  showOverlay(`<div class="row between"><h2 class="title" style="font-size:22px;word-break:break-word">${esc(a.name)}</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
+    ${isImg(a) ? `<img src="${attUrl(a)}" alt="${esc(a.name)}" style="width:100%;max-height:50vh;object-fit:contain;border-radius:12px;background:#F1F5F9">` : `<div class="sub">${k} file · ${fmtSize(a.size || 0)}</div>`}
+    <div class="f">Class<span class="row wrap" style="gap:6px">${S.settings.schedule.map((c) => `<button class="chipbtn ${a.classId === c.id ? 'on' : ''}" data-a="att-move" data-id="${a.id}" data-cls="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chipbtn ${!a.classId ? 'on' : ''}" data-a="att-move" data-id="${a.id}" data-cls="">No class</button></span></div>
+    <div class="row wrap" style="gap:10px"><button class="btn" data-a="att-view" data-id="${a.id}">Open</button><button class="btn ghost" data-a="att-share" data-id="${a.id}">Share</button><button class="btn ghost" data-a="att-del" data-id="${a.id}" style="margin-left:auto">Delete</button></div>`);
+  document.querySelector('.overlay .card').style.maxWidth = '720px';
+}
+V.files = () => {
+  const f = ATT.filter;
+  const list = S.attachments.filter((a) => f === 'all' || (f === 'none' ? !a.classId : a.classId === f)).sort((a, b) => b.date - a.date);
+  const target = f !== 'all' && f !== 'none' ? f : '';
+  return `<div class="row between wrap" style="gap:12px"><div><div class="sub">Worksheets, photos, PDFs and more</div><h1 class="title">Files</h1></div><div class="row wrap" style="gap:8px">${attAddButtons(target)}</div></div>
+    <div class="row wrap" style="gap:8px"><button class="chipbtn ${f === 'all' ? 'on' : ''}" data-a="att-filter" data-v="all">All (${S.attachments.length})</button>${S.settings.schedule.map((c) => { const n = S.attachments.filter((a) => a.classId === c.id).length; return `<button class="chipbtn ${f === c.id ? 'on' : ''}" data-a="att-filter" data-v="${c.id}">${esc(c.name)}${n ? ' (' + n + ')' : ''}</button>`; }).join('')}<button class="chipbtn ${f === 'none' ? 'on' : ''}" data-a="att-filter" data-v="none">No class</button></div>
+    <div class="attgrid">${list.length ? list.map((a) => attTile(a)).join('') : '<div class="empty" style="grid-column:1/-1">No files here yet. Tap Add file or Take photo.</div>'}</div>`;
+};
+
 let lecSel = null;
 const TX = { lecId: null, running: false, aloud: false, status: '', msg: '' };
 function txStart(L) {
@@ -1195,7 +1247,7 @@ V.settings = () => {
       ${listEditor('morning', 'Morning routine', 'One per line')}
       ${listEditor('bag', 'Bag check', 'One per line')}</div>
     <div class="card" style="grid-column:1/-1"><h2>Sync with his computer</h2>${syncPanel()}</div>
-    <div class="card"><h2>Data</h2><div class="small muted">Everything is saved on this device${SYNC.key ? ' and synced' : ''}.</div>
+    <div class="card"><h2>Data</h2><div class="sub">App version: <b>${window.Android && window.Android.version ? esc(window.Android.version()) : 'web'}</b></div><div class="small muted">Everything is saved on this device${SYNC.key ? ' and synced' : ''}.</div>
       <button class="btn sm" data-a="clearexamples">Remove all examples</button>
       <div class="small muted">Clears all example homework, flashcards and classes in one go. Then add his real classes above.</div>
       <button class="btn ghost sm" data-a="resetall">Erase everything and start over</button></div>
@@ -1305,6 +1357,15 @@ document.addEventListener('click', (e) => {
     }
     case 'go-notes': location.hash = '#notes'; break;
     case 'alarms': openAlarms(); break;
+    case 'att-pick': ATT.classId = el.dataset.cls || ''; window.Android.pickAttachment(); break;
+    case 'att-photo': ATT.classId = el.dataset.cls || ''; window.Android.takePhoto(); break;
+    case 'att-filter': ATT.filter = el.dataset.v; render(); break;
+    case 'att-all': ATT.filter = el.dataset.cls; location.hash = '#files'; break;
+    case 'att-open': { const a = S.attachments.find((x) => x.id === el.dataset.id); if (a) openAttDetail(a); break; }
+    case 'att-view': { const a = S.attachments.find((x) => x.id === el.dataset.id); if (a && window.Android) window.Android.openAttachment(a.file, a.mime || ''); break; }
+    case 'att-share': { const a = S.attachments.find((x) => x.id === el.dataset.id); if (a && window.Android) window.Android.shareAttachment(a.file, a.mime || ''); break; }
+    case 'att-move': { const a = S.attachments.find((x) => x.id === el.dataset.id); a.classId = el.dataset.cls; save(); openAttDetail(a); render(); openAttDetail(a); break; }
+    case 'att-del': if (confirmLite(el)) { const a = S.attachments.find((x) => x.id === el.dataset.id); if (a && window.Android) window.Android.deleteAttachment(a.file); S.attachments = S.attachments.filter((x) => x.id !== el.dataset.id); save(); closeOverlay(); render(); } break;
     case 'rec-start': recStart(); break;
     case 'rec-pause': recPause(); break;
     case 'rec-mode': REC.mode = el.dataset.v; render(); break;
