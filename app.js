@@ -837,15 +837,15 @@ const fmtDur = (ms) => { const s = Math.floor(ms / 1000); return (s >= 3600 ? Ma
 window.__tx = (type, text) => {
   if (type === 'att') { attAdded(text); return; }
   if (type === 'atterr') { if (text) toast(text); return; }
-  if (type === 'aerror') { REC.err = text; REC.running = false; clearInterval(REC.timer); if (route === 'record') render(); return; }
+  if (type === 'aerror') { REC.err = text; REC.running = false; clearInterval(REC.timer); if (isOpen('record')) render(); return; }
   if (type === 'astate' || type === 'lstate') return;
   if (type === 'level') { const v = +text || 0; REC.levels.push(v); REC.levels.shift(); const w = document.getElementById('wave'); if (w) { const bars = w.children; for (let i = 0; i < bars.length; i++) bars[i].style.height = Math.max(6, Math.round(REC.levels[i] * 100)) + '%'; } return; }
-  if (type === 'lerror') { REC.liveErr = text; if (route === 'record') render(); return; }
+  if (type === 'lerror') { REC.liveErr = text; if (isOpen('record')) render(); return; }
   if (['fseg', 'fdone', 'ferror', 'fstate', 'pdone', 'perror'].includes(type) || (TX.aloud && (type === 'final' || type === 'partial'))) { txEvent(type, text); return; }
   if (type === 'final') { REC.chunks.push({ t: text.trim(), star: false, ms: recNow() }); REC.partial = ''; }
   else if (type === 'partial') REC.partial = text;
   else if (type === 'error') { REC.err = text; REC.running = false; clearInterval(REC.timer); }
-  if (route === 'record') {
+  if (isOpen('record')) {
     const box = document.getElementById('rectx');
     if (box && type !== 'error') {
       box.innerHTML = REC.mode === 'live' ? liveTxHTML() : recTranscriptHTML(); box.scrollTop = box.scrollHeight;
@@ -1108,7 +1108,7 @@ async function tutorSend(userText, shown) {
     TUT.err = /401|403|invalid|api key|API_KEY|authentication|permission/i.test(e.message) ? 'The ' + PROVIDERS[AI.provider].name + ' key was not accepted. Check it in Settings.' : /Failed to fetch|NetworkError/i.test(e.message) ? 'No internet connection.' : e.message;
     TUT.msgs.pop();
   }
-  TUT.busy = false; if (route === 'tutor') { render(); const b = document.getElementById('tutchat'); if (b) b.scrollTop = b.scrollHeight; }
+  TUT.busy = false; if (isOpen('tutor')) { render(); const b = document.getElementById('tutchat'); if (b) b.scrollTop = b.scrollHeight; }
 }
 function freeAskText(modeKey) {
   const att = (document.getElementById('tutattempt') || {}).value || '';
@@ -1199,7 +1199,7 @@ function txFinish(stopped) {
   TX.running = false; TX.aloud = false; TX.status = '';
   if (L) { L.sum = summarize(L.chunks); L.needsTx = false; save(); }
   toast(stopped ? 'Stopped. Summary made from what was written.' : 'Done! Words written out and summary made.');
-  if (route === 'lectures') render();
+  if (isOpen('lectures')) render();
 }
 let txSaveT;
 function txEvent(type, text) {
@@ -1212,7 +1212,7 @@ function txEvent(type, text) {
   if (type === 'partial') return;
   if (type === 'fdone') { txFinish(false); return; }
   if (type === 'ferror') { TX.running = false; TX.msg = text; }
-  if (route === 'lectures' && lecSel === L.id) {
+  if (isOpen('lectures') && lecSel === L.id) {
     const box = document.getElementById('txlive'); const st = document.getElementById('txstatus');
     if (box && type !== 'ferror') { box.innerHTML = L.chunks.slice(-6).map((c) => `<p>${esc(c.t)}</p>`).join(''); if (st) st.textContent = TX.status + ' ' + L.chunks.length + ' lines'; }
     else render();
@@ -1226,7 +1226,7 @@ function paintPlayer() {
   document.getElementById('plbar').style.width = (dur ? Math.min(100, st.pos / dur * 100) : 0) + '%';
   document.getElementById('plbtn').innerHTML = st.playing ? 'Pause' : 'Play';
 }
-setInterval(() => { if (route === 'lectures' && document.getElementById('pl')) paintPlayer(); }, 500);
+setInterval(() => { if (isOpen('lectures') && document.getElementById('pl')) paintPlayer(); }, 500);
 function playerHTML(L) {
   if (!L.audioId || !window.Android || !window.Android.play) return '';
   const stars = (L.stars || []);
@@ -1275,6 +1275,9 @@ V.lectures = () => {
 };
 
 let HWF = '', CLSF = '';
+const SPLIT = { left: null, pct: 50, nav: false };
+const isOpen = (r) => route === r || SPLIT.left === r;
+const landscapeNow = () => window.matchMedia('(orientation: landscape)').matches && window.innerWidth >= 900;
 V.homework = () => {
   const tasks = [...S.tasks].filter((t) => !HWF || t.subject.toLowerCase() === HWF.toLowerCase()).sort((a, b) => a.due.localeCompare(b.due));
   return `${header('Homework inbox', 'Add it the moment it\'s assigned')}
@@ -1511,6 +1514,7 @@ V.settings = () => {
       ${listEditor('morning', 'Morning routine', 'One per line')}
       ${listEditor('bag', 'Bag check', 'One per line')}</div>
     <div class="card" style="grid-column:1/-1"><h2>Sync with his computer</h2>${syncPanel()}</div>
+    <div class="card" style="gap:10px"><h2>Screen</h2><label class="row" style="gap:12px;font-weight:600"><input type="checkbox" data-a="split-pref" ${S.settings.splitOpen !== false ? 'checked' : ''} style="width:26px;height:26px"> Open pages side by side in landscape</label><div class="small muted">When on, opening another page splits the screen. Use ⤢ or ✕ on each side to go back to one page.</div></div>
     <div class="card" style="gap:10px"><h2>Goals</h2><div class="small muted">What he wants to achieve. The AI tutor uses these to motivate him.</div>
       <div class="list">${S.settings.goals.map((g, i) => `<div class="item"><span class="n">${esc(g)}</span><button class="iconbtn" aria-label="Remove goal" data-a="goal-del" data-i="${i}">${I(IC.x, 16)}</button></div>`).join('') || '<div class="small muted">No goals yet.</div>'}</div>
       <div class="row" style="gap:8px"><input type="text" id="goalin" placeholder="e.g. Get a B+ in Biology this semester">${mic('#goalin')}<button class="btn sm" data-a="goal-add">Add</button></div></div>
@@ -1561,7 +1565,7 @@ const Sync = {
   async start() {
     if (!SYNC.key) return;
     let o; try { o = JSON.parse(atob(SYNC.key.replace(/-/g, '+').replace(/_/g, '/'))); } catch (e) { return; }
-    SYNC.status = 'connecting'; lsSet(SYNC_KEY, SYNC); if (route === 'settings') render();
+    SYNC.status = 'connecting'; lsSet(SYNC_KEY, SYNC); if (isOpen('settings')) render();
     try {
       const v = '10.12.2', b = 'https://www.gstatic.com/firebasejs/' + v + '/';
       if (!window.firebase) { await this.loadScript(b + 'firebase-app-compat.js'); await this.loadScript(b + 'firebase-auth-compat.js'); await this.loadScript(b + 'firebase-firestore-compat.js'); }
@@ -1576,11 +1580,11 @@ const Sync = {
           try { const remote = JSON.parse(data.state); S = remote; S.updatedAt = data.updatedAt; lsSet(KEY, S); if (!learnState.mode) render(); } catch (e) {}
         } else if (first && (S.updatedAt || 0) > data.updatedAt) this.push();
         first = false;
-        SYNC.status = 'on'; lsSet(SYNC_KEY, SYNC); if (route === 'settings') render();
+        SYNC.status = 'on'; lsSet(SYNC_KEY, SYNC); if (isOpen('settings')) render();
       }, (e) => { this.fail(e); });
     } catch (e) { this.fail(e); }
   },
-  fail(e) { this.err = (e && (e.code || e.message)) || 'unknown'; SYNC.status = 'error'; lsSet(SYNC_KEY, SYNC); if (route === 'settings') render(); },
+  fail(e) { this.err = (e && (e.code || e.message)) || 'unknown'; SYNC.status = 'error'; lsSet(SYNC_KEY, SYNC); if (isOpen('settings')) render(); },
   schedulePush() { if (!this.ref) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.push(), 1200); },
   push() { if (!this.ref) return; this.ref.set({ state: JSON.stringify(S), updatedAt: S.updatedAt || Date.now(), from: SYNC.deviceId }).catch((e) => this.fail(e)); }
 };
@@ -1590,34 +1594,56 @@ function render() {
   const nav = document.getElementById('nav');
   const MAIN = ['today', 'classes', 'homework', 'notes', 'calendar'];
   const extraOn = !MAIN.includes(route);
-  nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${route === k ? 'on' : ''} ${MAIN.includes(k) ? '' : 'extra'}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('')
+  nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${isOpen(k) ? 'on' : ''} ${MAIN.includes(k) ? '' : 'extra'}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('')
     + `<button class="more ${extraOn ? 'on' : ''}" data-a="navmore" aria-label="More pages">${I('<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>', 26)}<span>More</span></button>`;
   const land = window.matchMedia('(orientation: landscape)').matches;
-  document.body.classList.toggle('fit', (route === 'today' || route === 'calendar') && land);
-  document.body.classList.toggle('home', route === 'today');
-  document.body.classList.toggle('recfit', route === 'record' && !REC.saving);
+  if (SPLIT.left && (!landscapeNow() || SPLIT.left === route || route === 'today' || !V[SPLIT.left])) SPLIT.left = null;
+  const split = !!SPLIT.left;
+  document.body.classList.toggle('split', split);
+  document.body.classList.toggle('fit', !split && (route === 'today' || route === 'calendar') && land);
+  document.body.classList.toggle('home', !split && route === 'today');
+  document.body.classList.toggle('recfit', !split && route === 'record' && !REC.saving);
   const inGame = route === 'learn' && learnState.mode;
-  document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame || ['today', 'learn', 'record', 'lectures', 'tutor'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
-  if (route === 'today') { paintTimer(); tickClock(); }
+  const fabHTML = (inGame || ['today', 'learn', 'record', 'lectures', 'tutor'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
+  if (split) {
+    const nm = (r) => (NAV.find((n) => n[0] === r) || [r, r])[1];
+    const bar = (side, r) => `<div class="panebar"><b>${esc(nm(r))}</b><span style="flex:1"></span><button class="panebtn" data-a="pane-full" data-side="${side}" aria-label="Full screen ${esc(nm(r))}">⤢ Full screen</button><button class="panebtn" data-a="pane-close" data-side="${side}" aria-label="Close ${esc(nm(r))}">✕</button></div>`;
+    const leftHTML = V[SPLIT.left]();
+    document.getElementById('main').innerHTML = `<div class="splitwrap" style="grid-template-columns:${SPLIT.pct}fr 14px ${100 - SPLIT.pct}fr"><section class="pane">${bar('L', SPLIT.left)}<div class="panebody">${leftHTML}</div></section><div class="divider" data-a="divider" aria-label="Drag to resize"><i></i></div><section class="pane">${bar('R', route)}<div class="panebody">${(V[route] || V.today)()}</div></section></div>`;
+  } else document.getElementById('main').innerHTML = (V[route] || V.today)() + fabHTML;
+  if (isOpen('today')) { paintTimer(); tickClock(); }
   const qf = document.querySelector('#main [data-form=qa]'); if (qf) qaPaint(qf);
-  if (route === 'classes' && CLSF) { const cc = document.querySelector(`.clscard[data-cid="${CLSF}"]`); if (cc) { cc.classList.add('focus'); setTimeout(() => cc.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30); } }
+  if (isOpen('classes') && CLSF) { const cc = document.querySelector(`.clscard[data-cid="${CLSF}"]`); if (cc) { cc.classList.add('focus'); setTimeout(() => cc.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30); } }
 }
 function go() {
   const r = (location.hash || '#today').slice(1);
-  route = V[r] ? r : 'today'; closeOverlay();
-  if (route !== 'learn') { clearInterval(G.h); learnState.mode = null; learnState.deck = null; }
-  if (route !== 'lectures') lecSel = null;
-  if (route !== 'homework') HWF = '';
-  if (route !== 'classes') CLSF = '';
+  const prev = route, next = V[r] ? r : 'today';
+  if (SPLIT.nav) SPLIT.nav = false;
+  else if (S.settings.splitOpen !== false && landscapeNow() && prev && prev !== next && prev !== 'today' && next !== 'today') {
+    if (SPLIT.left === next) SPLIT.left = prev;          // opening the page already on the left: swap sides
+    else if (!SPLIT.left) SPLIT.left = prev;             // first split: the page you were on goes left
+  } else if (next === 'today') SPLIT.left = null;
+  route = next; closeOverlay();
+  if (!isOpen('learn')) { clearInterval(G.h); learnState.mode = null; learnState.deck = null; }
+  if (!isOpen('lectures')) lecSel = null;
+  if (!isOpen('homework')) HWF = '';
+  if (!isOpen('classes')) CLSF = '';
   render(); window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', go);
+document.addEventListener('pointerdown', (e) => {
+  const d = e.target.closest('.divider'); if (!d) return;
+  e.preventDefault(); const wrap = d.parentElement; const box = wrap.getBoundingClientRect();
+  const move = (ev) => { SPLIT.pct = Math.max(25, Math.min(75, Math.round((ev.clientX - box.left) / box.width * 100))); wrap.style.gridTemplateColumns = `${SPLIT.pct}fr 14px ${100 - SPLIT.pct}fr`; };
+  const up = () => { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); };
+  document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
+});
 // ---------- swipe between pages ----------
 let swX = 0, swY = 0, swT = 0, swOk = false;
 document.addEventListener('touchstart', (e) => {
   const t = e.touches[0]; swX = t.clientX; swY = t.clientY; swT = Date.now();
   const el = e.target;
-  swOk = e.touches.length === 1 && !document.querySelector('.overlay') && !(route === 'learn' && learnState.mode) && !el.closest('input,textarea,select,.tiles,.calgrid,.cardgrid,.attgrid,.rectx,.noswipe,nav') && !(el.closest('[style*="overflow-x"]'));
+  swOk = !SPLIT.left && e.touches.length === 1 && !document.querySelector('.overlay') && !(route === 'learn' && learnState.mode) && !el.closest('input,textarea,select,.tiles,.calgrid,.cardgrid,.attgrid,.rectx,.noswipe,nav') && !(el.closest('[style*="overflow-x"]'));
 }, { passive: true });
 document.addEventListener('touchend', (e) => {
   if (!swOk) return; swOk = false;
@@ -1654,6 +1680,12 @@ document.addEventListener('click', (e) => {
     }
     case 'go-notes': location.hash = '#notes'; break;
     case 'alarms': openAlarms(); break;
+    case 'pane-full': case 'pane-close': {
+      const keep = (a === 'pane-full') === (el.dataset.side === 'L') ? SPLIT.left : route;
+      SPLIT.left = null;
+      if (keep !== route) { SPLIT.nav = true; location.hash = '#' + keep; } else render();
+      break;
+    }
     case 'tut-class': TUT.classId = el.dataset.id; TUT.src = 'latest'; render(); break;
     case 'tut-new': TUT.msgs = []; TUT.err = ''; TUT.quizDeck = null; render(); break;
     case 'tut-quiz': { const d = deckById(TUT.quizDeck); if (d) { learnState.deck = d.id; location.hash = '#learn'; setTimeout(() => startGame(d, d.cards.length >= 4 ? 'quiz' : 'learn'), 60); } break; }
@@ -1917,6 +1949,7 @@ document.addEventListener('change', (e) => {
   if (el.dataset.a === 'sound') { Sound.kind = el.value; lsSet('today.sound', Sound.kind); if (el.value === 'off') Sound.stop(); else if (T.running && T.mode === 'focus') Sound.play(el.value); else { Sound.play(el.value); setTimeout(() => { if (!T.running) Sound.stop(); }, 2500); } return; }
   if (el.dataset.set) { const k = el.dataset.set; S.settings[k] = el.type === 'number' ? Math.max(1, +el.value || 1) : el.value; if (['sprintMin', 'breakMin'].includes(k) && !T.running) T.left = null; save(); return; }
   if (el.dataset.list) { S.settings[el.dataset.list] = el.value.split('\n').map((x) => x.trim()).filter(Boolean); save(); return; }
+  if (el.dataset.a === 'split-pref') { S.settings.splitOpen = el.checked; if (!el.checked) SPLIT.left = null; save(); return; }
   if (el.dataset.a === 'tut-src') { TUT.src = el.value; return; }
   if (el.id === 'aiprov') { const v = el.value; render(); const n = document.getElementById('aiprov'); if (n) n.value = v; return; }
   if (el.dataset.cls) { const c = S.settings.schedule.find((x) => x.id === el.dataset.cls); if (c) { const old = c.name; c[el.dataset.f] = el.value.trim(); if (el.dataset.f === 'name' && old !== c.name) S.tasks.forEach((t) => { if (t.subject === old) t.subject = c.name; }); save(); if (['email', 'phone'].includes(el.dataset.f)) render(); } return; }
