@@ -379,11 +379,17 @@ V.today = () => {
   const sched = (nn.sched || [...S.settings.schedule].sort((a, b) => toMin(a.time) - toMin(b.time)));
   const due = [...S.tasks].sort((a, b) => a.due.localeCompare(b.due)).slice(0, 4);
   const stepsDone = t ? t.steps.filter((s) => s.done).length : 0;
-  return `${header('Hey' + name + ', one thing at a time.')}
-  <div class="focusmsg">${I(IC.target, 34)}<div><b>Studies first. Then it's your time.</b><span>${esc(pickMsg())}</span></div></div>
+  return `<div class="row between" style="gap:14px;align-items:stretch">
+    <div style="flex-shrink:0"><div class="sub">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">Hey${name}!</h1></div>
+    <div class="focusmsg" style="flex:1;min-width:0">${I(IC.target, 34)}<div><b>Studies first. Then it's your time.</b><span>${esc(pickMsg())}</span></div></div>
+    <div style="display:flex;flex-direction:column;gap:6px;justify-content:center"><span class="pill" style="background:#FFF7ED;color:#9A3412">${I(IC.flame, 18)} ${streak()}-day streak</span><span class="pill" style="background:#EEF2FF;color:#3730A3">${I(IC.star, 18)} ${S.points || 0} pts</span></div>
+  </div>
   <div class="nowbar">${nowHtml}${nextHtml}</div>
   <div class="grid3">
+    <div style="display:flex;flex-direction:column;gap:12px">
     <div class="card"><h2>Today's schedule</h2><div class="list">${isWeekend() ? '<div class="empty">No school today.</div>' : sched.map((p, i) => `<div class="item ${i === nn.idx ? 'now' : ''}"><span class="t">${fmt12(p.time).replace(' ', '')}</span><span class="n">${esc(p.name)}</span></div>`).join('')}</div></div>
+    <div class="card"><h2>Due soon</h2><div class="list">${due.length ? due.map((d) => `<div class="row between" style="gap:8px"><span style="font-weight:500;font-size:15px">${esc(d.subject)}: ${esc(d.title)}</span>${dueChip(d.due)}</div>`).join('') : '<div class="small muted">Nothing due. Nice.</div>'}</div></div>
+    </div>
     <div class="card" style="align-items:stretch">
       <div class="row between"><h2>Focus sprint</h2><span class="sub">${l.sprints} of ${goal} sprints today</span></div>
       <div class="sub" style="color:#334155">Working on: <b>${t ? esc(t.subject + ': ' + t.title) : 'pick something in Homework'}</b></div>
@@ -403,9 +409,8 @@ V.today = () => {
       <div class="unlock ${unlocked ? 'open' : ''}"><div class="row" style="gap:12px">${I(unlocked ? IC.unlock : IC.lock, 30)}<h2 style="font-size:20px">${unlocked ? 'Free time unlocked!' : 'Free time: locked'}</h2></div>
         <div>${unlocked ? 'Nice work. Go enjoy it, you earned it.' : 'Finish ' + goal + ' focus sprints to unlock it (' + l.sprints + ' of ' + goal + ').'}</div>
         <div class="prog"><i style="width:${Math.min(100, l.sprints / goal * 100)}%"></i></div>
-        <div class="list">${S.settings.freeActivities.map((a) => `<div class="item" style="background:#fff">${esc(a)}</div>`).join('')}</div>
+        <div class="row wrap" style="gap:6px">${S.settings.freeActivities.map((a) => `<span class="chip" style="background:#fff;color:var(--ink);font-size:14px;padding:6px 12px">${esc(a)}</span>`).join('')}</div>
         <div class="small muted">Free time from ${fmt12(S.settings.freeAt)}</div></div>
-      <div class="card"><h2>Due soon</h2><div class="list">${due.length ? due.map((d) => `<div class="row between" style="gap:10px"><span style="font-weight:500">${esc(d.subject)}: ${esc(d.title)}</span>${dueChip(d.due)}</div>`).join('') : '<div class="empty">Nothing due. Nice.</div>'}</div></div>
     </div>
   </div>`;
 };
@@ -618,6 +623,8 @@ V.settings = () => {
       ${listEditor('bag', 'Bag check', 'One per line')}</div>
     <div class="card" style="grid-column:1/-1"><h2>Sync with his computer</h2>${syncPanel()}</div>
     <div class="card"><h2>Data</h2><div class="small muted">Everything is saved on this device${SYNC.key ? ' and synced' : ''}.</div>
+      <button class="btn sm" data-a="clearexamples">Remove all examples</button>
+      <div class="small muted">Clears the example homework and flashcards. Settings and the schedule stay, so edit those above.</div>
       <button class="btn ghost sm" data-a="resetall">Erase everything and start over</button></div>
   </div>`;
 };
@@ -681,6 +688,7 @@ const Sync = {
 function render() {
   const nav = document.getElementById('nav');
   nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('');
+  document.body.classList.toggle('fit', route === 'today');
   const inGame = route === 'learn' && learnState.mode;
   document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
   if (route === 'today') paintTimer();
@@ -776,7 +784,8 @@ document.addEventListener('click', (e) => {
     }
     case 'addsched': S.settings.schedule.push({ time: '15:00', name: 'New period' }); save(); render(); break;
     case 'delsched': S.settings.schedule.splice(+el.dataset.i, 1); save(); render(); break;
-    case 'resetall': if (confirmLite(el)) { S = defaults(); save(); render(); } break;
+    case 'resetall': if (confirmLite(el)) { S = defaults(); S.tasks = []; S.decks = []; save(); render(); } break;
+    case 'clearexamples': if (confirmLite(el)) { S.tasks = []; S.decks = []; S.currentTask = null; save(); toast('Examples removed'); render(); } break;
     case 'syncon': {
       const o = Sync.parseInput(document.querySelector('[data-synin]').value);
       if (!o) { toast('That doesn\'t look like a firebaseConfig or sync key'); break; }
