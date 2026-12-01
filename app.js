@@ -68,7 +68,7 @@ function defaults() {
 }
 
 let S = lsGet(KEY);
-if (!S || S.v !== 1) S = defaults();
+if (!S || S.v !== 1) { S = defaults(); S.tasks = []; S.decks = []; S.settings.schedule = []; }
 let SYNC = lsGet(SYNC_KEY) || { deviceId: uid(), key: null, status: 'off' };
 lsSet(SYNC_KEY, SYNC);
 
@@ -387,7 +387,7 @@ V.today = () => {
   <div class="nowbar">${nowHtml}${nextHtml}</div>
   <div class="grid3">
     <div style="display:flex;flex-direction:column;gap:12px">
-    <div class="card"><h2>Today's schedule</h2><div class="list">${isWeekend() ? '<div class="empty">No school today.</div>' : sched.map((p, i) => `<div class="item ${i === nn.idx ? 'now' : ''}"><span class="t">${fmt12(p.time).replace(' ', '')}</span><span class="n">${esc(p.name)}</span></div>`).join('')}</div></div>
+    <div class="card"><h2>Today's schedule</h2><div class="list">${isWeekend() ? '<div class="empty">No school today.</div>' : !sched.length ? '<div class="empty">Add his classes in Settings.</div>' : sched.map((p, i) => `<div class="item ${i === nn.idx ? 'now' : ''}"><span class="t">${fmt12(p.time).replace(' ', '')}</span><span class="n">${esc(p.name)}</span></div>`).join('')}</div></div>
     <div class="card"><h2>Due soon</h2><div class="list">${due.length ? due.map((d) => `<div class="row between" style="gap:8px"><span style="font-weight:500;font-size:15px">${esc(d.subject)}: ${esc(d.title)}</span>${dueChip(d.due)}</div>`).join('') : '<div class="small muted">Nothing due. Nice.</div>'}</div></div>
     </div>
     <div class="card" style="align-items:stretch">
@@ -624,7 +624,7 @@ V.settings = () => {
     <div class="card" style="grid-column:1/-1"><h2>Sync with his computer</h2>${syncPanel()}</div>
     <div class="card"><h2>Data</h2><div class="small muted">Everything is saved on this device${SYNC.key ? ' and synced' : ''}.</div>
       <button class="btn sm" data-a="clearexamples">Remove all examples</button>
-      <div class="small muted">Clears the example homework and flashcards. Settings and the schedule stay, so edit those above.</div>
+      <div class="small muted">Clears all example homework, flashcards and classes in one go. Then add his real classes above.</div>
       <button class="btn ghost sm" data-a="resetall">Erase everything and start over</button></div>
   </div>`;
 };
@@ -784,8 +784,8 @@ document.addEventListener('click', (e) => {
     }
     case 'addsched': S.settings.schedule.push({ time: '15:00', name: 'New period' }); save(); render(); break;
     case 'delsched': S.settings.schedule.splice(+el.dataset.i, 1); save(); render(); break;
-    case 'resetall': if (confirmLite(el)) { S = defaults(); S.tasks = []; S.decks = []; save(); render(); } break;
-    case 'clearexamples': if (confirmLite(el)) { S.tasks = []; S.decks = []; S.currentTask = null; save(); toast('Examples removed'); render(); } break;
+    case 'resetall': if (confirmLite(el)) { S = defaults(); S.tasks = []; S.decks = []; S.settings.schedule = []; save(); render(); } break;
+    case 'clearexamples': if (confirmLite(el)) { S.tasks = []; S.decks = []; S.dumps = []; S.currentTask = null; S.settings.schedule = []; save(); toast('Examples removed'); render(); } break;
     case 'syncon': {
       const o = Sync.parseInput(document.querySelector('[data-synin]').value);
       if (!o) { toast('That doesn\'t look like a firebaseConfig or sync key'); break; }
