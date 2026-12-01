@@ -1011,7 +1011,10 @@ const Sync = {
 // ---------- render ----------
 function render() {
   const nav = document.getElementById('nav');
-  nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('');
+  const MAIN = ['today', 'calendar', 'homework', 'learn'];
+  const extraOn = !MAIN.includes(route);
+  nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${route === k ? 'on' : ''} ${MAIN.includes(k) ? '' : 'extra'}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('')
+    + `<button class="more ${extraOn ? 'on' : ''}" data-a="navmore" aria-label="More pages">${I('<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>', 26)}<span>More</span></button>`;
   const land = window.matchMedia('(orientation: landscape)').matches;
   document.body.classList.toggle('fit', (route === 'today' || route === 'calendar') && land);
   document.body.classList.toggle('home', route === 'today');
@@ -1051,6 +1054,9 @@ document.addEventListener('click', (e) => {
     }
     case 'go-notes': location.hash = '#notes'; break;
     case 'alarms': openAlarms(); break;
+    case 'navmore': { const MAIN = ['today', 'calendar', 'homework', 'learn'];
+      showOverlay(`<div class="row between"><h2 class="title">More</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
+        <div class="moregrid">${NAV.filter(([k]) => !MAIN.includes(k)).map(([k, n, ic]) => `<a href="#${k}" class="moretile ${route === k ? 'on' : ''}" data-a="ovl-close">${I(ic, 30)}<span>${n}</span></a>`).join('')}</div>`); break; }
     case 'cls-add': { const c = { id: uid(), name: 'New class', time: '08:00', end: '', days: [1, 2, 3, 4, 5] }; S.settings.schedule.push(c); save(); render();
       setTimeout(() => { const i = document.querySelector(`[data-cls="${c.id}"][data-f=name]`); if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); i.select(); } }, 50); break; }
     case 'cls-day': { const c = S.settings.schedule.find((x) => x.id === el.dataset.id); const d = +el.dataset.d; const cur = classDays(c).slice(); c.days = cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].sort(); if (!c.days.length) c.days = [d]; save(); const on = c.days.includes(d); el.classList.toggle('on', on); el.setAttribute('aria-pressed', on); break; }
