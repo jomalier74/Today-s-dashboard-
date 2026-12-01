@@ -50,6 +50,7 @@ function defaults() {
       { id: uid(), subject: 'History', title: 'Worksheet 4', type: 'worksheet', due: addDays(4), steps: STEP_TEMPLATES.worksheet.map((t) => ({ t, done: false })) }
     ],
     currentTask: null,
+    events: [],
     decks: [{
       id: uid(), name: 'Bio: cell parts (sample)', best: { match: 0, speed: 0 },
       cards: [
@@ -69,6 +70,7 @@ function defaults() {
 
 let S = lsGet(KEY);
 if (!S || S.v !== 1) { S = defaults(); S.tasks = []; S.decks = []; S.settings.schedule = []; }
+S.events = S.events || [];
 let SYNC = lsGet(SYNC_KEY) || { deviceId: uid(), key: null, status: 'off' };
 lsSet(SYNC_KEY, SYNC);
 
@@ -87,6 +89,7 @@ function toast(msg) {
 // ---------- icons ----------
 const I = (p, sz) => `<svg width="${sz || 24}" height="${sz || 24}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const IC = {
+  home: '<path d="M3 11l9-8 9 8v10H3z"/><path d="M9 21v-6h6v6"/>',
   today: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/>',
   hw: '<path d="M4 4h12l4 4v12H4z"/><path d="M8 12h8M8 16h6"/>',
   learn: '<path d="M6 4h12v16H6z"/><path d="M9 9h6M9 13h4"/><circle cx="17" cy="17" r="4" fill="currentColor" stroke="none" opacity=".35"/>',
@@ -190,6 +193,7 @@ function openAddMenu() {
     <div style="display:flex;flex-direction:column;gap:12px">
       <button class="mode" style="background:#2563EB;min-height:88px" data-a="add-hw"><b>Homework</b><span>"bio test friday"</span></button>
       <button class="mode" style="background:#7C3AED;min-height:88px" data-a="add-card"><b>Flashcards</b><span>Front, Enter, back, Enter. Repeat.</span></button>
+      <button class="mode" style="background:#0D9488;min-height:88px" data-a="add-ev"><b>Appointment or class</b><span>"dentist tuesday 3pm"</span></button>
       <button class="mode" style="background:#D97706;min-height:88px" data-a="park"><b>Park a thought</b><span>Get it out of your head for later</span></button>
     </div>`);
 }
@@ -231,10 +235,15 @@ function dueChip(due) {
   if (diff <= 7) return `<span class="chip c-blue">${name}</span>`;
   return `<span class="chip c-gray">${new Date(due + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>`;
 }
+const classDays = (p) => (p.days && p.days.length ? p.days : [1, 2, 3, 4, 5]);
+function classesOn(dateStr) {
+  const wd = new Date(dateStr + 'T00:00').getDay();
+  return S.settings.schedule.filter((p) => classDays(p).includes(wd)).sort((a, b) => toMin(a.time) - toMin(b.time));
+}
 function nowNext() {
-  const sched = [...S.settings.schedule].sort((a, b) => toMin(a.time) - toMin(b.time));
+  const sched = classesOn(todayStr());
   const n = nowMin();
-  if (isWeekend() || !sched.length) return { now: null, next: null, idx: -1 };
+  if (!sched.length) return { now: null, next: null, idx: -1, sched };
   for (let i = 0; i < sched.length; i++) {
     const start = toMin(sched[i].time), end = i + 1 < sched.length ? toMin(sched[i + 1].time) : start + 50;
     if (n >= start && n < end) return { now: sched[i], start, end, next: sched[i + 1] || null, idx: i, sched };
@@ -338,6 +347,13 @@ function checkAlarms() {
     { k: 'wake', time: S.settings.wake, on: wd >= 1 && wd <= 5, title: 'Good morning!', msg: 'Up and at it. Breakfast, then bag check.', go: 'morning' },
     { k: 'study', time: S.settings.study, on: wd >= 1 && wd <= 4, title: 'Study time', msg: 'Phone down, timer on. Free time at ' + fmt12(S.settings.freeAt) + '.', go: 'today' }
   ];
+  S.events.filter((e) => e.date === d && e.time).forEach((e) => {
+    const id = d + 'ev' + e.id;
+    if (toMin(e.time) - (now.getHours() * 60 + now.getMinutes()) === 15 && !S.alarmsFired[id]) {
+      S.alarmsFired[id] = true; save({ noPush: true }); Sound.chime(3);
+      showOverlay(`<h2 class="title">In 15 minutes</h2><p class="sub" style="font-size:18px">${esc(e.title)} at ${fmt12(e.time)}</p><div class="row"><button class="btn" data-a="ovl-close">OK</button></div>`);
+    }
+  });
   list.forEach((a) => {
     const id = d + a.k;
     if (a.on && a.time === hm && !S.alarmsFired[id]) {
@@ -350,7 +366,7 @@ function checkAlarms() {
 // ---------- views ----------
 let route = 'today';
 const learnState = { deck: null, mode: null };
-const NAV = [['today', 'Today', IC.today], ['homework', 'Homework', IC.hw], ['learn', 'Learn & Play', IC.learn], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
+const NAV = [['today', 'Today', IC.home], ['calendar', 'Calendar', IC.today], ['homework', 'Homework', IC.hw], ['learn', 'Learn & Play', IC.learn], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
 
 function header(title, sub) {
   return `<div class="row between wrap"><div><div class="sub">${sub || new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">${title}</h1></div>
@@ -372,12 +388,15 @@ V.today = () => {
     nowHtml = `<div style="min-width:240px"><div class="lbl">NOW</div><div class="big">${esc(nn.now.name)}</div><div style="color:#CBD5E1">ends ${fmt12(pad(Math.floor(nn.end / 60)) + ':' + pad(nn.end % 60))}</div></div>
       <div style="flex:1;min-width:160px"><div class="bar"><i style="width:${pct}%"></i></div><div style="margin-top:8px;font-weight:600">${nn.end - nowMin()} min left</div></div>`;
   } else {
-    const label = isWeekend() ? 'Weekend' : (nn.after ? 'School\'s done' : 'Before school');
+    const label = !nn.sched.length ? (isWeekend() ? 'Weekend' : 'No classes today') : (nn.after ? 'Classes are done' : 'Before class');
     nowHtml = `<div style="flex:1"><div class="lbl">NOW</div><div class="big">${label}</div><div style="color:#CBD5E1">Study starts ${fmt12(S.settings.study)} · Free time ${fmt12(S.settings.freeAt)}</div></div>`;
   }
   const nextHtml = nn.next ? `<div class="next"><div class="lbl">NEXT</div><div style="font-size:20px;font-weight:700">${esc(nn.next.name)} · ${fmt12(nn.next.time)}</div></div>` : '';
-  const sched = (nn.sched || [...S.settings.schedule].sort((a, b) => toMin(a.time) - toMin(b.time)));
-  const due = [...S.tasks].sort((a, b) => a.due.localeCompare(b.due)).slice(0, 4);
+  const sched = nn.sched || [];
+  const upcoming = [
+    ...S.tasks.map((x) => ({ k: x.due + ' 99', label: x.subject + ': ' + x.title, chip: dueChip(x.due) })),
+    ...S.events.filter((e) => e.date >= todayStr() && e.date <= addDays(7)).map((e) => ({ k: e.date + ' ' + (e.time || '00:00'), label: e.title + (e.time ? ' · ' + fmt12(e.time) : ''), chip: dueChip(e.date).replace('Today', 'Today').replace('c-red', 'c-blue') }))
+  ].sort((a, b) => a.k.localeCompare(b.k)).slice(0, 4);
   const stepsDone = t ? t.steps.filter((s) => s.done).length : 0;
   return `<div class="row between" style="gap:14px;align-items:stretch">
     <div style="flex-shrink:0"><div class="sub">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">Hey${name}!</h1></div>
@@ -387,8 +406,8 @@ V.today = () => {
   <div class="nowbar">${nowHtml}${nextHtml}</div>
   <div class="grid3">
     <div style="display:flex;flex-direction:column;gap:12px">
-    <div class="card"><h2>Today's schedule</h2><div class="list">${isWeekend() ? '<div class="empty">No school today.</div>' : !sched.length ? '<div class="empty">Add his classes in Settings.</div>' : sched.map((p, i) => `<div class="item ${i === nn.idx ? 'now' : ''}"><span class="t">${fmt12(p.time).replace(' ', '')}</span><span class="n">${esc(p.name)}</span></div>`).join('')}</div></div>
-    <div class="card"><h2>Due soon</h2><div class="list">${due.length ? due.map((d) => `<div class="row between" style="gap:8px"><span style="font-weight:500;font-size:15px">${esc(d.subject)}: ${esc(d.title)}</span>${dueChip(d.due)}</div>`).join('') : '<div class="small muted">Nothing due. Nice.</div>'}</div></div>
+    <div class="card"><h2>Today's schedule</h2><div class="list">${!sched.length ? `<div class="empty">${S.settings.schedule.length ? 'No classes today.' : 'Add classes in Calendar.'}</div>` : sched.map((p, i) => `<div class="item ${i === nn.idx ? 'now' : ''}"><span class="t">${fmt12(p.time).replace(' ', '')}</span><span class="n">${esc(p.name)}</span></div>`).join('')}</div></div>
+    <div class="card"><h2>Coming up</h2><div class="list">${upcoming.length ? upcoming.map((d) => `<div class="row between" style="gap:8px"><span style="font-weight:500;font-size:15px">${esc(d.label)}</span>${d.chip}</div>`).join('') : '<div class="small muted">Nothing coming up.</div>'}</div></div>
     </div>
     <div class="card" style="align-items:stretch">
       <div class="row between"><h2>Focus sprint</h2><span class="sub">${l.sprints} of ${goal} sprints today</span></div>
@@ -411,6 +430,126 @@ V.today = () => {
         <div class="prog"><i style="width:${Math.min(100, l.sprints / goal * 100)}%"></i></div>
         <div class="row wrap" style="gap:6px">${S.settings.freeActivities.map((a) => `<span class="chip" style="background:#fff;color:var(--ink);font-size:14px;padding:6px 12px">${esc(a)}</span>`).join('')}</div>
         <div class="small muted">Free time from ${fmt12(S.settings.freeAt)}</div></div>
+    </div>
+  </div>`;
+};
+
+// ---------- calendar ----------
+const DAYNAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+let calMonth = new Date(); calMonth.setDate(1);
+let calSel = todayStr();
+const EV = { kind: 'appt', date: '', time: '', days: [], manual: {}, title: '' };
+function evReset(date) { EV.kind = 'appt'; EV.date = date || todayStr(); EV.time = ''; EV.days = []; EV.manual = {}; EV.title = ''; }
+evReset();
+function timeFromText(t) {
+  if (/\bnoon\b/.test(t)) return '12:00';
+  let m = t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)/);
+  if (!m) m = t.match(/\bat\s+(\d{1,2})(?::(\d{2}))?\b/);
+  if (!m) m = t.match(/\b(\d{1,2}):(\d{2})\b/);
+  if (!m) return '';
+  let h = +m[1]; const mi = +(m[2] || 0); const ap = (m[3] || '').replace(/\./g, '');
+  if (h > 23 || mi > 59) return '';
+  if (ap === 'pm' && h < 12) h += 12; else if (ap === 'am' && h === 12) h = 0; else if (!ap && h >= 1 && h <= 7) h += 12;
+  return pad(h) + ':' + pad(mi);
+}
+function daysFromText(t) {
+  const out = new Set();
+  if (/\bevery ?day\b|\bdaily\b/.test(t)) [1, 2, 3, 4, 5].forEach((d) => out.add(d));
+  if (/\bweekdays\b/.test(t)) [1, 2, 3, 4, 5].forEach((d) => out.add(d));
+  const re = /\b(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)[a-z]*\b/g; let m;
+  while ((m = re.exec(t))) out.add(DAYS.indexOf(m[1].slice(0, 3)));
+  if (/\bmwf\b/.test(t)) [1, 3, 5].forEach((d) => out.add(d));
+  if (/\btth\b|\btr\b/.test(t)) [2, 4].forEach((d) => out.add(d));
+  return [...out].sort();
+}
+function evParse(input) {
+  const raw = input.value, t = raw.toLowerCase();
+  let title = cleanTitle(raw).replace(/\b(at\s+)?\d{1,2}(:\d{2})?\s*(am|pm|a\.m\.|p\.m\.)/gi, ' ').replace(/\bat\s+\d{1,2}(:\d{2})?\b/gi, ' ').replace(/\b(noon|every ?day|daily|weekdays|every|mwf|tth)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  EV.title = title ? title.charAt(0).toUpperCase() + title.slice(1) : raw.trim();
+  if (!EV.manual.kind && /\b(class|period|every|mwf|tth|weekdays)\b/.test(t)) EV.kind = 'class';
+  if (EV.kind === 'class') EV.title = EV.title.replace(/\s*\b(class|period)\b\s*/gi, ' ').trim().replace(/^./, (c) => c.toUpperCase()) || EV.title;
+  if (!EV.manual.time) EV.time = timeFromText(t);
+  if (!EV.manual.date) EV.date = dueFromText(t) || EV.date || todayStr();
+  if (!EV.manual.days) { const d = daysFromText(t); if (d.length) EV.days = d; }
+  evPaint(input.closest('form'));
+}
+function evPaint(form) {
+  if (!form) return;
+  form.querySelectorAll('[data-a=ev-pick]').forEach((b) => {
+    const g = b.dataset.g, v = b.dataset.v;
+    const on = g === 'days' ? EV.days.includes(+v) : (g === 'time' ? (EV.time || 'allday') === v : EV[g] === v);
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  });
+  const cls = EV.kind === 'class';
+  form.querySelectorAll('[data-show=appt]').forEach((x) => { x.style.display = cls ? 'none' : ''; });
+  form.querySelectorAll('[data-show=class]').forEach((x) => { x.style.display = cls ? '' : 'none'; });
+  const di = form.querySelector('[data-ev-date]'); if (di) di.value = EV.date;
+  const ti = form.querySelector('[data-ev-time]'); if (ti && EV.time) ti.value = EV.time;
+  const sum = form.querySelector('[data-ev-sum]');
+  if (sum) {
+    const when = cls ? (EV.days.length ? 'every ' + EV.days.map((x) => DAYNAMES[x]).join(', ') : 'pick the days') : new Date(EV.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+    sum.innerHTML = EV.title ? `Adding${cls ? ' class' : ''}: <b>${esc(EV.title)}</b>, ${esc(when)}${EV.time ? ' at ' + fmt12(EV.time) : (cls ? '' : ', all day')}` : '';
+  }
+}
+function quickEventHTML() {
+  const chip = (g, v, label) => `<button type="button" class="chipbtn" data-a="ev-pick" data-g="${g}" data-v="${esc(v)}">${esc(label)}</button>`;
+  const dates = [[0, 'Today'], [1, 'Tomorrow']];
+  for (let i = 2; i <= 6; i++) { const d = new Date(); d.setDate(d.getDate() + i); dates.push([i, d.toLocaleDateString(undefined, { weekday: 'short' })]); }
+  const times = [['allday', 'All day'], ['08:00', '8 AM'], ['10:00', '10 AM'], ['12:00', '12 PM'], ['14:00', '2 PM'], ['15:00', '3 PM'], ['16:00', '4 PM'], ['17:00', '5 PM'], ['18:00', '6 PM'], ['19:00', '7 PM']];
+  return `<form data-form="ev" style="display:flex;flex-direction:column;gap:12px">
+    <div class="row" style="gap:8px">${chip('kind', 'appt', 'Appointment / event')}${chip('kind', 'class', 'Class (repeats weekly)')}</div>
+    <label class="f" style="font-size:16px;color:var(--ink)">What is it?
+      <span class="row" style="gap:8px"><input type="text" name="etext" data-ev-text placeholder='Say it: "dentist tuesday 3pm" or "chemistry mon wed 9am"' autocomplete="off" enterkeyhint="done" required style="font-size:19px;min-height:56px">${mic('[data-ev-text]')}</span></label>
+    <div class="f" data-show="appt">Day <span class="row wrap" style="gap:8px">${dates.map(([n, l]) => chip('date', addDays(n), l)).join('')}<input type="date" data-ev-date aria-label="Other date" style="width:auto;min-height:44px"></span></div>
+    <div class="f" data-show="class" style="display:none">Which days? <span class="row wrap" style="gap:8px">${[1, 2, 3, 4, 5, 6, 0].map((d) => chip('days', String(d), DAYNAMES[d])).join('')}</span></div>
+    <div class="f">Time <span class="row wrap" style="gap:8px">${times.map(([v, l]) => chip('time', v, l)).join('')}<input type="time" data-ev-time aria-label="Other time" style="width:auto;min-height:44px"></span></div>
+    <div class="small" data-ev-sum></div>
+    <button class="btn" type="submit" style="min-height:56px;font-size:18px">Add it</button>
+  </form>`;
+}
+function openAddEvent() {
+  evReset(calSel);
+  showOverlay(`<div class="row between"><h2 class="title">Add to calendar</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>${quickEventHTML()}`);
+  document.querySelector('.overlay .card').style.maxWidth = '760px';
+  evPaint(document.querySelector('.overlay [data-form=ev]'));
+  setTimeout(() => { const i = document.querySelector('.overlay [data-ev-text]'); if (i) i.focus(); }, 50);
+}
+V.calendar = () => {
+  const y = calMonth.getFullYear(), m = calMonth.getMonth();
+  const first = new Date(y, m, 1), start = new Date(y, m, 1 - first.getDay());
+  const cells = [];
+  for (let i = 0; i < 42; i++) { const d = new Date(start); d.setDate(start.getDate() + i); cells.push(d); }
+  const rows = cells[35].getMonth() !== m ? 5 : 6;
+  const t = todayStr();
+  const dayItems = (ds) => [
+    ...S.events.filter((e) => e.date === ds).sort((a, b) => (a.time || '').localeCompare(b.time || '')).map((e) => ({ c: 'ev', label: (e.time ? fmt12(e.time).replace(':00', '').replace(' ', '').toLowerCase() + ' ' : '') + e.title })),
+    ...S.tasks.filter((x) => x.due === ds).map((x) => ({ c: 'hw', label: x.subject + ': ' + x.title }))
+  ];
+  const sel = calSel, selDate = new Date(sel + 'T00:00');
+  const evs = S.events.filter((e) => e.date === sel).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  const hws = S.tasks.filter((x) => x.due === sel);
+  const cls = classesOn(sel);
+  return `<div class="calwrap">
+    <div class="card" style="min-height:0">
+      <div class="row between"><div class="row" style="gap:8px"><button class="iconbtn" aria-label="Previous month" data-a="cal-prev">${I(IC.back)}</button><h1 class="title" style="min-width:200px;text-align:center">${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h1><button class="iconbtn" aria-label="Next month" data-a="cal-next" style="transform:scaleX(-1)">${I(IC.back)}</button></div>
+        <button class="btn ghost sm" data-a="cal-today">Today</button></div>
+      <div class="calhead">${DAYNAMES.map((d) => `<span>${d}</span>`).join('')}</div>
+      <div class="calgrid" style="grid-template-rows:repeat(${rows},minmax(0,1fr))">${cells.slice(0, rows * 7).map((d) => {
+        const ds = dstr(d), items = dayItems(ds), nc = classesOn(ds).length;
+        return `<button class="calday ${d.getMonth() !== m ? 'other' : ''} ${ds === t ? 'today' : ''} ${ds === sel ? 'sel' : ''}" data-a="cal-day" data-d="${ds}" aria-label="${d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}${items.length ? ', ' + items.length + ' items' : ''}">
+          <span class="num">${d.getDate()}</span>${items.slice(0, 2).map((x) => `<span class="calitem ${x.c}">${esc(x.label)}</span>`).join('')}${items.length > 2 ? `<span class="small muted">+${items.length - 2} more</span>` : ''}${nc ? `<span class="calitem cl">${nc} class${nc > 1 ? 'es' : ''}</span>` : ''}</button>`;
+      }).join('')}</div>
+      <div class="row small muted" style="gap:16px"><span><i class="dot ev"></i> Appointments</span><span><i class="dot hw"></i> Homework due</span><span><i class="dot cl"></i> Classes</span></div>
+    </div>
+    <div class="card" style="min-height:0;overflow-y:auto">
+      <div class="row between"><h2 style="font-size:20px">${selDate.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h2><button class="btn sm" data-a="add-ev">${I(IC.plus, 18)} Add</button></div>
+      <div class="list">
+        ${evs.map((e) => `<div class="item" style="background:#F0FDFA"><span class="t">${e.time ? fmt12(e.time).replace(' ', '') : 'All day'}</span><span class="n">${esc(e.title)}</span>${window.Android && window.Android.addEvent ? `<button class="btn soft sm" data-a="ev-gcal" data-id="${e.id}" style="min-height:36px;padding:0 10px">Google Calendar</button>` : ''}<button class="iconbtn" aria-label="Delete" data-a="ev-del" data-id="${e.id}">${I(IC.x, 18)}</button></div>`).join('')}
+        ${hws.map((x) => `<div class="item" style="background:#FFF7ED"><span class="t">Due</span><span class="n">${esc(x.subject)}: ${esc(x.title)}</span></div>`).join('')}
+        ${!evs.length && !hws.length ? '<div class="small muted">Nothing planned. Tap Add.</div>' : ''}
+      </div>
+      <h2 style="margin-top:8px">Classes this day</h2>
+      <div class="list">${cls.length ? cls.map((p) => { const i = S.settings.schedule.indexOf(p); return `<div class="item"><span class="t">${fmt12(p.time).replace(' ', '')}</span><span class="n">${esc(p.name)}<br><span class="small muted" style="font-weight:500">${classDays(p).map((x) => DAYNAMES[x]).join(', ')}</span></span><button class="iconbtn" aria-label="Remove class" data-a="class-del" data-i="${i}">${I(IC.x, 18)}</button></div>`; }).join('') : '<div class="small muted">No classes. Tap Add, then "Class".</div>'}</div>
     </div>
   </div>`;
 };
@@ -612,8 +751,8 @@ V.settings = () => {
       ${window.Android ? '<button class="btn green" data-a="setalarms">Put these alarms in the Clock app</button><div class="small muted">Creates "Wake up" (Mon–Fri) and "Study time" (Mon–Thu) alarms that ring even when this app is closed. Change a time above? Tap again, then delete the old alarm in Clock.</div>' : ''}
       <div class="focusmsg small" style="padding:12px 16px;${window.Android ? 'display:none' : ''}"><span><b style="font-size:15px">Alarms that ring when the app is closed:</b> set the same times in the tablet's <b>Clock</b> app and name them "Wake up: breakfast, then bag check" and "Study time: phone down, timer on". When the app is open, it also chimes and shows a message at these times.</span></div>
     </div>
-    <div class="card"><h2>School schedule (Mon–Fri)</h2>
-      <div class="list">${s.schedule.map((p, i) => `<div class="row" style="gap:8px"><input type="time" style="width:140px" data-sched="${i}" data-f="time" value="${p.time}"><input type="text" data-sched="${i}" data-f="name" value="${esc(p.name)}"><button class="iconbtn" aria-label="Remove" data-a="delsched" data-i="${i}">${I(IC.x, 18)}</button></div>`).join('')}</div>
+    <div class="card"><h2>Class schedule</h2><div class="small muted">Tip: add classes with days in Calendar → Add → Class.</div>
+      <div class="list">${s.schedule.map((p, i) => `<div class="row" style="gap:8px"><input type="time" style="width:140px" data-sched="${i}" data-f="time" value="${p.time}"><input type="text" data-sched="${i}" data-f="name" value="${esc(p.name)}"><span class="small muted" style="white-space:nowrap">${classDays(p).map((x) => DAYNAMES[x].charAt(0)).join('')}</span><button class="iconbtn" aria-label="Remove" data-a="delsched" data-i="${i}">${I(IC.x, 18)}</button></div>`).join('')}</div>
       <button class="btn soft sm" data-a="addsched">Add a period</button></div>
     <div class="card"><h2>Lists</h2>
       ${listEditor('freeActivities', 'Free-time activities', 'One per line')}
@@ -688,7 +827,7 @@ const Sync = {
 function render() {
   const nav = document.getElementById('nav');
   nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('');
-  document.body.classList.toggle('fit', route === 'today');
+  document.body.classList.toggle('fit', route === 'today' || route === 'calendar');
   const inGame = route === 'learn' && learnState.mode;
   document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
   if (route === 'today') paintTimer();
@@ -711,6 +850,20 @@ document.addEventListener('click', (e) => {
     case 'add-menu': openAddMenu(); break;
     case 'add-hw': openAddHW(); break;
     case 'add-card': openAddCard(); break;
+    case 'add-ev': openAddEvent(); break;
+    case 'ev-pick': { const g = el.dataset.g, v = el.dataset.v; if (g === 'days') { const n = +v; EV.days = EV.days.includes(n) ? EV.days.filter((x) => x !== n) : [...EV.days, n].sort(); } else { EV[g] = v; EV.manual[g] = true; } evPaint(el.closest('form')); break; }
+    case 'cal-prev': calMonth.setMonth(calMonth.getMonth() - 1); render(); break;
+    case 'cal-next': calMonth.setMonth(calMonth.getMonth() + 1); render(); break;
+    case 'cal-today': calMonth = new Date(); calMonth.setDate(1); calSel = todayStr(); render(); break;
+    case 'cal-day': calSel = el.dataset.d; evReset(calSel); render(); break;
+    case 'ev-del': S.events = S.events.filter((x) => x.id !== el.dataset.id); save(); render(); break;
+    case 'class-del': if (confirmLite(el)) { S.settings.schedule.splice(+el.dataset.i, 1); save(); render(); } break;
+    case 'ev-gcal': {
+      const e = S.events.find((x) => x.id === el.dataset.id); if (!e || !window.Android || !window.Android.addEvent) break;
+      const start = new Date(e.date + 'T' + (e.time || '00:00')).getTime();
+      window.Android.addEvent(e.title, start, start + (e.time ? 3600000 : 86400000), !e.time);
+      break;
+    }
     case 'qa-pick': { QA[el.dataset.g] = el.dataset.v; QA.manual[el.dataset.g] = true; qaPaint(el.closest('form')); break; }
     case 'pickdeck': { lastDeck = el.dataset.id; el.closest('form').querySelectorAll('[data-a=pickdeck]').forEach((b) => b.classList.toggle('on', b === el)); const nd = el.closest('form').querySelector('[name=newdeck]'); if (nd) nd.value = ''; break; }
     case 'mic': {
@@ -805,6 +958,22 @@ function confirmLite(el) {
 document.addEventListener('submit', (e) => {
   const f = e.target.closest('[data-form]'); if (!f) return; e.preventDefault();
   const fd = new FormData(f), kind = f.dataset.form;
+  if (kind === 'ev') {
+    const raw = (fd.get('etext') || '').trim(); if (!raw) return;
+    const title = EV.title || raw;
+    if (EV.kind === 'class') {
+      if (!EV.days.length) { toast('Tap the days this class meets'); return; }
+      S.settings.schedule.push({ time: EV.time || '08:00', name: title, days: EV.days.slice() });
+      save(); toast('Class added on ' + EV.days.map((x) => DAYNAMES[x]).join(', '));
+    } else {
+      const ev = { id: uid(), title, date: EV.date || todayStr(), time: EV.time === 'allday' ? '' : EV.time };
+      S.events.push(ev); save(); toast('Added to the calendar');
+      calSel = ev.date; const dd = new Date(ev.date + 'T00:00'); calMonth = new Date(dd.getFullYear(), dd.getMonth(), 1);
+    }
+    evReset(calSel);
+    if (f.closest('.overlay')) closeOverlay();
+    render(); return;
+  }
   if (kind === 'qa') {
     const raw = (fd.get('qtext') || '').trim(); if (!raw) return;
     const type = STEP_TEMPLATES[QA.type] ? QA.type : 'other';
@@ -847,6 +1016,9 @@ document.addEventListener('input', (e) => {
   const el = e.target;
   if (el.dataset.a === 'vol') Sound.setVol(+el.value);
   if (el.matches('[data-qa-text]')) qaParse(el);
+  if (el.matches('[data-ev-text]')) evParse(el);
+  if (el.matches('[data-ev-date]') && el.value) { EV.date = el.value; EV.manual.date = true; evPaint(el.closest('form')); }
+  if (el.matches('[data-ev-time]') && el.value) { EV.time = el.value; EV.manual.time = true; evPaint(el.closest('form')); }
   if (el.matches('[data-qa-date]') && el.value) { QA.due = el.value; QA.manual.due = true; qaPaint(el.closest('form')); }
 });
 document.addEventListener('keydown', (e) => {

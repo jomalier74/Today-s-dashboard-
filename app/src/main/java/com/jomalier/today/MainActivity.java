@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.AlarmClock;
+import android.provider.CalendarContract;
 import android.speech.RecognizerIntent;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
@@ -118,6 +119,19 @@ public class MainActivity extends Activity {
             ArrayList<Integer> d = new ArrayList<>();
             for (String p : days.split(",")) { try { d.add(Integer.parseInt(p.trim())); } catch (Exception ignored) { } }
             if (!d.isEmpty()) i.putExtra(AlarmClock.EXTRA_DAYS, d);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try { startActivity(i); return true; } catch (Exception e) { return false; }
+        }
+
+        /** Opens the phone's calendar app with the event filled in, so it can send real reminders. */
+        @JavascriptInterface
+        public boolean addEvent(String title, double startMs, double endMs, boolean allDay) {
+            Intent i = new Intent(Intent.ACTION_INSERT)
+                    .setData(CalendarContract.Events.CONTENT_URI)
+                    .putExtra(CalendarContract.Events.TITLE, title)
+                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, (long) startMs)
+                    .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, (long) endMs)
+                    .putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, allDay);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try { startActivity(i); return true; } catch (Exception e) { return false; }
         }

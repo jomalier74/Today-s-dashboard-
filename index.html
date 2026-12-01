@@ -105,6 +105,23 @@ label.f{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14p
 @keyframes pulse{50%{transform:scale(1.08)}}
 .fab{position:fixed;right:28px;bottom:28px;z-index:30;display:inline-flex;align-items:center;gap:8px;min-height:64px;padding:0 26px;border:0;border-radius:999px;background:var(--accent);color:#fff;font-size:20px;font-weight:800;box-shadow:0 8px 24px rgba(37,99,235,.35)}
 .overlay .card{max-height:92vh;overflow-y:auto}
+.calwrap{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr);gap:14px;align-items:start}
+.calhead{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;font-size:13px;font-weight:700;color:var(--muted);text-align:center}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;min-height:420px}
+.calday{border:0;border-radius:10px;background:#F8FAFC;display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:4px;text-align:left;min-height:64px;overflow:hidden;color:var(--ink)}
+.calday .num{font-weight:700;font-size:14px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.calday.other{opacity:.45}
+.calday.today .num{background:var(--accent);color:#fff;border-radius:999px}
+.calday.sel{outline:3px solid var(--accent);outline-offset:-3px;background:#EFF6FF}
+.calitem{font-size:11px;font-weight:600;border-radius:5px;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
+.calitem.ev{background:#CCFBF1;color:#115E59}.calitem.cl{background:#E0E7FF;color:#3730A3;margin-top:auto}.dot.cl{background:#A5B4FC}.calitem.hw{background:#FFEDD5;color:#9A3412}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:middle}.dot.ev{background:#5EEAD4}.dot.hw{background:#FDBA74}
+@media (min-width:761px){
+ body.fit .calwrap{flex:1;min-height:0;align-items:stretch}
+ body.fit .calgrid{flex:1;min-height:0}
+ body.fit .calday{min-height:0}
+}
+@media (max-width:760px){.calwrap{grid-template-columns:1fr}.calitem{display:none}.calgrid{min-height:300px}}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:14px 22px;border-radius:14px;font-weight:600;z-index:60}
 /* Today screen: fit everything on one tablet screen, no page scrolling */
 @media (min-width:761px){
