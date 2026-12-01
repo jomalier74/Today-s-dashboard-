@@ -67,7 +67,7 @@ main{flex:1;min-width:0;padding:24px 24px 110px;display:flex;flex-direction:colu
 .ringwrap{position:relative;width:240px;height:240px;align-self:center}
 .ringwrap .mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
 .clock{font-size:54px;font-weight:800;font-variant-numeric:tabular-nums}
-input[type=text],input[type=date],input[type=time],input[type=number],select,textarea{width:100%;min-height:48px;border:2px solid #CBD5E1;border-radius:12px;padding:8px 12px;background:#fff}
+input[type=text],input[type=email],input[type=tel],input[type=date],input[type=time],input[type=number],select,textarea{width:100%;min-height:48px;border:2px solid #CBD5E1;border-radius:12px;padding:8px 12px;background:#fff}
 textarea{min-height:110px;resize:vertical}
 label.f{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px;color:var(--muted)}
 .unlock{border-radius:var(--r);padding:20px;display:flex;flex-direction:column;gap:10px;background:#F1F5F9}
@@ -175,6 +175,32 @@ body.fit .bigbtn,.bigbtn{align-self:stretch;min-height:62px;font-size:21px;font-
 .analog{width:min(260px,38vh);height:min(260px,38vh)}
 .wc-words{font-size:clamp(26px,5.5vh,40px);font-weight:800;text-align:center;line-height:1.15;padding:0 6px}
 .wc-small{font-size:18px;font-weight:700;color:var(--muted)}
+.clsgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.clscard{gap:10px}
+@media (orientation:portrait),(max-width:900px){.clsgrid{grid-template-columns:1fr}}
+/* Portrait tablet: home stacks and still fits one screen */
+@media (min-width:600px) and (orientation:portrait){
+ body.home main{height:100vh;height:100dvh;overflow:hidden;padding:14px 16px;gap:12px;max-width:none}
+ body.home .homegrid{display:flex;flex-direction:column;flex:1;min-height:0;gap:12px}
+ body.home .timercard{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);column-gap:18px;row-gap:10px;align-items:center;padding:16px 18px;flex-shrink:0}
+ body.home .timercard>:first-child{grid-column:1/-1}
+ body.home .timercard>.wallclock,body.home .timercard>.ringwrap{grid-column:1;grid-row:2/span 4;align-self:center;justify-self:center}
+ body.home .timercard>:not(:first-child):not(.wallclock):not(.ringwrap){grid-column:2}
+ body.home .timercard .ringwrap{width:min(230px,20vh);height:min(230px,20vh)}
+ body.home .timercard .clock{font-size:clamp(34px,5vh,56px)}
+ body.home .analog{width:min(220px,19vh);height:min(220px,19vh)}
+ body.home .wc-time{font-size:clamp(44px,7vh,80px)}
+ body.home .wc-words{font-size:clamp(22px,3.2vh,32px)}
+ body.home .bigbtn{min-height:56px;font-size:18px}
+ body.home .rightcol{flex:1;min-height:0}
+ body.home .tools{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
+ body.home .tool.fc{grid-row:span 2;grid-column:auto}
+ body.home .topbar .pill{padding:6px 10px;font-size:13px}
+ .calwrap{grid-template-columns:1fr}
+ .calgrid{min-height:520px}
+ .fc3{grid-template-columns:1fr}
+ .grid2{grid-template-columns:1fr}
+}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:14px 22px;border-radius:14px;font-weight:600;z-index:60}
 /* Today screen: fit everything on one tablet screen, no page scrolling */
 @media (min-width:761px){

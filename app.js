@@ -72,6 +72,7 @@ let S = lsGet(KEY);
 if (!S || S.v !== 1) { S = defaults(); S.tasks = []; S.decks = []; S.settings.schedule = []; }
 S.events = S.events || [];
 S.notes = S.notes || [];
+S.settings.schedule.forEach((c) => { if (!c.id) c.id = uid(); });
 if (!S.cleaned1) {
   const sampleTasks = ['Biology|Chapter 6 test', 'English|Essay draft', 'History|Worksheet 4'];
   const sampleClasses = ['07:45|Homeroom', '08:00|English', '09:00|Biology', '10:00|Algebra II', '10:50|Lunch', '11:30|History', '12:30|Art', '14:30|School out'];
@@ -104,6 +105,9 @@ const IC = {
   upload: '<path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
   cards: '<rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/>',
   quiz: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01"/>',
+  school: '<path d="M3 9l9-5 9 5-9 5z"/><path d="M7 11.5V16c0 1.5 2.5 3 5 3s5-1.5 5-3v-4.5"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+  phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/>',
   home: '<path d="M3 11l9-8 9 8v10H3z"/><path d="M9 21v-6h6v6"/>',
   today: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/>',
@@ -213,10 +217,11 @@ function openAddMenu() {
       <button class="mode" style="background:#D97706;min-height:88px" data-a="park"><b>Park a thought</b><span>Get it out of your head for later</span></button>
     </div>`);
 }
-function openAddHW() {
-  qaReset();
+function openAddHW(subject) {
+  qaReset(); if (subject) { QA.subject = subject; QA.manual.subject = true; }
   showOverlay(`<div class="row between"><h2 class="title">Add homework</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>${quickAddHTML()}`);
   document.querySelector('.overlay .card').style.maxWidth = '720px';
+  qaPaint(document.querySelector('.overlay [data-form=qa]'));
   setTimeout(() => { const i = document.querySelector('.overlay [data-qa-text]'); if (i) i.focus(); }, 50);
 }
 let lastDeck = null;
@@ -261,7 +266,7 @@ function nowNext() {
   const n = nowMin();
   if (!sched.length) return { now: null, next: null, idx: -1, sched };
   for (let i = 0; i < sched.length; i++) {
-    const start = toMin(sched[i].time), end = i + 1 < sched.length ? toMin(sched[i + 1].time) : start + 50;
+    const start = toMin(sched[i].time), end = sched[i].end ? toMin(sched[i].end) : (i + 1 < sched.length ? toMin(sched[i + 1].time) : start + 50);
     if (n >= start && n < end) return { now: sched[i], start, end, next: sched[i + 1] || null, idx: i, sched };
     if (n < start) return { now: null, next: sched[i], idx: -1, sched };
   }
@@ -384,7 +389,7 @@ function checkAlarms() {
 // ---------- views ----------
 let route = 'today';
 const learnState = { deck: null, mode: null };
-const NAV = [['today', 'Home', IC.home], ['calendar', 'Calendar', IC.today], ['homework', 'Homework', IC.hw], ['learn', 'Flashcards', IC.learn], ['notes', 'Notes', IC.note], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
+const NAV = [['today', 'Home', IC.home], ['calendar', 'Calendar', IC.today], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['learn', 'Flashcards', IC.learn], ['notes', 'Notes', IC.note], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
 
 function header(title, sub) {
   return `<div class="row between wrap"><div><div class="sub">${sub || new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">${title}</h1></div>
@@ -679,6 +684,33 @@ V.calendar = () => {
   </div>`;
 };
 
+// ---------- classes ----------
+function classFor(subject) { const n = (subject || '').toLowerCase(); return S.settings.schedule.find((c) => c.name.toLowerCase() === n) || null; }
+function teacherLine(subject) {
+  const c = classFor(subject); if (!c || !(c.teacher || c.email || c.phone)) return '';
+  return `<div class="row wrap small" style="gap:8px;color:#334155">${I(IC.school, 16)} ${esc(c.teacher || 'Teacher')}${c.email ? ` <a class="chip c-blue" href="mailto:${esc(c.email)}?subject=${encodeURIComponent(subject)}">${I(IC.mail, 14)} Email</a>` : ''}${c.phone ? ` <a class="chip c-gray" href="tel:${esc(c.phone)}">${I(IC.phone, 14)} Call</a>` : ''}</div>`;
+}
+V.classes = () => {
+  const list = S.settings.schedule.slice().sort((a, b) => toMin(a.time) - toMin(b.time));
+  return `<div class="row between wrap" style="gap:12px"><div><div class="sub">Tap anything to change it</div><h1 class="title">Classes</h1></div><button class="btn" data-a="cls-add">${I(IC.plus, 20)} Add a class</button></div>
+  <div class="clsgrid">${list.length ? list.map((c) => {
+    const due = S.tasks.filter((t) => t.subject.toLowerCase() === c.name.toLowerCase());
+    return `<div class="card clscard" data-cid="${c.id}">
+      <label class="f">Class name<input type="text" data-cls="${c.id}" data-f="name" value="${esc(c.name)}" style="font-size:19px;font-weight:700"></label>
+      <div class="row" style="gap:10px"><label class="f" style="flex:1">Starts<input type="time" data-cls="${c.id}" data-f="time" value="${c.time}"></label><label class="f" style="flex:1">Ends<input type="time" data-cls="${c.id}" data-f="end" value="${c.end || ''}"></label><label class="f" style="flex:1">Room<input type="text" data-cls="${c.id}" data-f="room" value="${esc(c.room || '')}" placeholder="e.g. 214"></label></div>
+      <div class="f">Days<span class="row wrap" style="gap:6px">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button type="button" class="chipbtn ${classDays(c).includes(d) ? 'on' : ''}" aria-pressed="${classDays(c).includes(d)}" data-a="cls-day" data-id="${c.id}" data-d="${d}" style="min-width:56px">${DAYNAMES[d]}</button>`).join('')}</span></div>
+      <label class="f">Teacher<input type="text" data-cls="${c.id}" data-f="teacher" value="${esc(c.teacher || '')}" placeholder="e.g. Ms. Rivera"></label>
+      <div class="row" style="gap:10px"><label class="f" style="flex:1.3">Teacher email<input type="email" data-cls="${c.id}" data-f="email" value="${esc(c.email || '')}" placeholder="name@school.org" inputmode="email"></label><label class="f" style="flex:1">Phone<input type="tel" data-cls="${c.id}" data-f="phone" value="${esc(c.phone || '')}" inputmode="tel"></label></div>
+      <div class="row wrap" style="gap:8px">
+        <button class="btn sm" data-a="cls-hw" data-name="${esc(c.name)}">${I(IC.plus, 18)} Homework</button>
+        ${c.email ? `<a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none" href="mailto:${esc(c.email)}">${I(IC.mail, 18)} Email teacher</a>` : ''}
+        ${c.phone ? `<a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none" href="tel:${esc(c.phone)}">${I(IC.phone, 18)} Call</a>` : ''}
+        <button class="btn ghost sm" data-a="cls-del" data-id="${c.id}" style="margin-left:auto">Delete</button></div>
+      ${due.length ? `<div class="list">${due.map((t) => `<div class="row between" style="gap:8px"><span style="font-weight:600">${esc(t.title)}</span>${dueChip(t.due)}</div>`).join('')}</div>` : '<div class="small muted">No homework for this class.</div>'}
+    </div>`;
+  }).join('') : '<div class="empty">No classes yet. Tap "Add a class".</div>'}</div>`;
+};
+
 V.homework = () => {
   const tasks = [...S.tasks].sort((a, b) => a.due.localeCompare(b.due));
   return `${header('Homework inbox', 'Add it the moment it\'s assigned')}
@@ -691,10 +723,14 @@ V.homework = () => {
         const dn = t.steps.filter((s) => s.done).length;
         return `<div class="item" style="flex-direction:column;align-items:stretch;gap:8px">
           <div class="row between" style="gap:10px"><span class="n">${esc(t.subject)}: ${esc(t.title)}</span>${dueChip(t.due)}</div>
+          ${teacherLine(t.subject)}
+          ${t.notes ? `<div class="small" style="white-space:pre-line;color:#334155">${esc(t.notes)}</div>` : ''}
           <div class="prog"><i style="width:${t.steps.length ? dn / t.steps.length * 100 : 0}%"></i></div>
-          <details><summary class="small muted" style="cursor:pointer;min-height:32px">${dn} of ${t.steps.length} steps · edit steps</summary>
+          <details><summary class="small muted" style="cursor:pointer;min-height:32px">${dn} of ${t.steps.length} steps · edit steps, notes, due date</summary>
             <div class="list" style="margin-top:8px">${t.steps.map((s, i) => `<div class="row" style="gap:8px"><button class="item check ${s.done ? 'done' : ''}" style="flex:1" data-a="step" data-t="${t.id}" data-i="${i}">${check(s.done)}<span class="n">${esc(s.t)}</span></button><button class="iconbtn" aria-label="Remove step" data-a="delstep" data-t="${t.id}" data-i="${i}">${I(IC.x, 18)}</button></div>`).join('')}
-            <form class="row" style="gap:8px" data-form="addstep" data-t="${t.id}"><input type="text" name="step" placeholder="Add a step"><button class="iconbtn" aria-label="Add step" type="submit">${I(IC.plus, 18)}</button></form></div></details>
+            <form class="row" style="gap:8px" data-form="addstep" data-t="${t.id}"><input type="text" name="step" placeholder="Add a step"><button class="iconbtn" aria-label="Add step" type="submit">${I(IC.plus, 18)}</button></form>
+            <label class="f">Instructions / notes from the teacher<span class="row" style="gap:8px;align-items:flex-start"><textarea data-tnotes="${t.id}" style="min-height:80px" placeholder="Pages, rubric, what to bring…">${esc(t.notes || '')}</textarea>${mic('[data-tnotes="' + t.id + '"]')}</span></label>
+            <label class="f">Due date<input type="date" data-tdue="${t.id}" value="${t.due}" style="width:auto"></label></div></details>
           <div class="row wrap" style="gap:8px"><button class="btn soft sm" data-a="work" data-t="${t.id}">${S.currentTask === t.id ? 'Working on this' : 'Work on this'}</button><button class="btn green sm" data-a="finish" data-t="${t.id}">Done! Turned in</button><button class="btn ghost sm" data-a="deltask" data-t="${t.id}">Delete</button></div>
         </div>`;
       }).join('') : '<div class="empty">Nothing yet. Add your first assignment.</div>'}</div></div>
@@ -902,9 +938,7 @@ V.settings = () => {
       ${window.Android ? '<button class="btn green" data-a="setalarms">Put these alarms in the Clock app</button><div class="small muted">Creates "Wake up" (Mon–Fri) and "Study time" (Mon–Thu) alarms that ring even when this app is closed. Change a time above? Tap again, then delete the old alarm in Clock.</div>' : ''}
       <div class="focusmsg small" style="padding:12px 16px;${window.Android ? 'display:none' : ''}"><span><b style="font-size:15px">Alarms that ring when the app is closed:</b> set the same times in the tablet's <b>Clock</b> app and name them "Wake up: breakfast, then bag check" and "Study time: phone down, timer on". When the app is open, it also chimes and shows a message at these times.</span></div>
     </div>
-    <div class="card"><h2>Class schedule</h2><div class="small muted">Tip: add classes with days in Calendar → Add → Class.</div>
-      <div class="list">${s.schedule.map((p, i) => `<div class="row" style="gap:8px"><input type="time" style="width:140px" data-sched="${i}" data-f="time" value="${p.time}"><input type="text" data-sched="${i}" data-f="name" value="${esc(p.name)}"><span class="small muted" style="white-space:nowrap">${classDays(p).map((x) => DAYNAMES[x].charAt(0)).join('')}</span><button class="iconbtn" aria-label="Remove" data-a="delsched" data-i="${i}">${I(IC.x, 18)}</button></div>`).join('')}</div>
-      <button class="btn soft sm" data-a="addsched">Add a period</button></div>
+    <div class="card"><h2>Classes</h2><div class="small muted">Class names, times, days, rooms and teachers are on the Classes page.</div><a class="btn soft sm" href="#classes" style="display:inline-flex;align-items:center;text-decoration:none;align-self:flex-start">Open Classes</a></div>
     <div class="card"><h2>Lists</h2>
       ${listEditor('freeActivities', 'Free-time activities', 'One per line')}
       ${listEditor('messages', 'Focus messages', 'One per line. A random one shows each time.')}</div>
@@ -978,7 +1012,8 @@ const Sync = {
 function render() {
   const nav = document.getElementById('nav');
   nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('');
-  document.body.classList.toggle('fit', route === 'today' || route === 'calendar');
+  const land = window.matchMedia('(orientation: landscape)').matches;
+  document.body.classList.toggle('fit', (route === 'today' || route === 'calendar') && land);
   document.body.classList.toggle('home', route === 'today');
   const inGame = route === 'learn' && learnState.mode;
   document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame || route === 'today' || route === 'learn' ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
@@ -992,6 +1027,7 @@ function go() {
   render(); window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', go);
+let rotT; window.addEventListener('resize', () => { clearTimeout(rotT); rotT = setTimeout(() => { if (!document.querySelector('.overlay') && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) render(); }, 250); });
 
 // ---------- events ----------
 document.addEventListener('click', (e) => {
@@ -1015,6 +1051,11 @@ document.addEventListener('click', (e) => {
     }
     case 'go-notes': location.hash = '#notes'; break;
     case 'alarms': openAlarms(); break;
+    case 'cls-add': { const c = { id: uid(), name: 'New class', time: '08:00', end: '', days: [1, 2, 3, 4, 5] }; S.settings.schedule.push(c); save(); render();
+      setTimeout(() => { const i = document.querySelector(`[data-cls="${c.id}"][data-f=name]`); if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); i.select(); } }, 50); break; }
+    case 'cls-day': { const c = S.settings.schedule.find((x) => x.id === el.dataset.id); const d = +el.dataset.d; const cur = classDays(c).slice(); c.days = cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].sort(); if (!c.days.length) c.days = [d]; save(); const on = c.days.includes(d); el.classList.toggle('on', on); el.setAttribute('aria-pressed', on); break; }
+    case 'cls-del': if (confirmLite(el)) { S.settings.schedule = S.settings.schedule.filter((x) => x.id !== el.dataset.id); save(); render(); } break;
+    case 'cls-hw': openAddHW(el.dataset.name); break;
     case 'clockstyle': S.settings.clockStyle = el.dataset.v; save(); render(); break;
     case 'deck-new': showOverlay(`<h2 class="title">New set of flashcards</h2><form data-form="newdeck" style="display:flex;flex-direction:column;gap:12px"><label class="f">Name<span class="row" style="gap:8px"><input type="text" name="name" placeholder="e.g. Spanish ch. 3" required style="font-size:18px">${mic('[name=name]')}</span></label><div class="row" style="gap:10px"><button class="btn purple" type="submit">Create</button><button type="button" class="btn ghost" data-a="ovl-close">Cancel</button></div></form>`); setTimeout(() => { const i = document.querySelector('.overlay [name=name]'); if (i) i.focus(); }, 50); break;
     case 'note-new': { const n = { id: uid(), title: '', text: '', updated: Date.now() }; S.notes.push(n); noteSel = n.id; save(); render(); setTimeout(() => { const i = document.querySelector('[data-form=note] [name=title]'); if (i) i.focus(); }, 50); break; }
@@ -1143,7 +1184,7 @@ document.addEventListener('submit', (e) => {
     const title = EV.title || raw;
     if (EV.kind === 'class') {
       if (!EV.days.length) { toast('Tap the days this class meets'); return; }
-      S.settings.schedule.push({ time: EV.time || '08:00', name: title, days: EV.days.slice() });
+      S.settings.schedule.push({ id: uid(), time: EV.time || '08:00', name: title, days: EV.days.slice() });
       save(); toast('Class added on ' + EV.days.map((x) => DAYNAMES[x]).join(', '));
     } else {
       const ev = { id: uid(), title, date: EV.date || todayStr(), time: EV.time === 'allday' ? '' : EV.time };
@@ -1196,6 +1237,9 @@ document.addEventListener('change', (e) => {
   if (el.dataset.a === 'sound') { Sound.kind = el.value; lsSet('today.sound', Sound.kind); if (el.value === 'off') Sound.stop(); else if (T.running && T.mode === 'focus') Sound.play(el.value); else { Sound.play(el.value); setTimeout(() => { if (!T.running) Sound.stop(); }, 2500); } return; }
   if (el.dataset.set) { const k = el.dataset.set; S.settings[k] = el.type === 'number' ? Math.max(1, +el.value || 1) : el.value; if (['sprintMin', 'breakMin'].includes(k) && !T.running) T.left = null; save(); return; }
   if (el.dataset.list) { S.settings[el.dataset.list] = el.value.split('\n').map((x) => x.trim()).filter(Boolean); save(); return; }
+  if (el.dataset.cls) { const c = S.settings.schedule.find((x) => x.id === el.dataset.cls); if (c) { const old = c.name; c[el.dataset.f] = el.value.trim(); if (el.dataset.f === 'name' && old !== c.name) S.tasks.forEach((t) => { if (t.subject === old) t.subject = c.name; }); save(); if (['email', 'phone'].includes(el.dataset.f)) render(); } return; }
+  if (el.dataset.tnotes) { const t = S.tasks.find((x) => x.id === el.dataset.tnotes); if (t) { t.notes = el.value; save(); } return; }
+  if (el.dataset.tdue) { const t = S.tasks.find((x) => x.id === el.dataset.tdue); if (t && el.value) { t.due = el.value; save(); render(); } return; }
   if (el.dataset.sched) { S.settings.schedule[+el.dataset.sched][el.dataset.f] = el.value; save(); return; }
 });
 document.addEventListener('input', (e) => {
