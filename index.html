@@ -271,6 +271,22 @@ ul.lec{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;fon
 .slide-l{animation:slidel .22s ease-out}.slide-r{animation:slider .22s ease-out}
 @keyframes slidel{from{transform:translateX(40px);opacity:.4}to{transform:none;opacity:1}}
 @keyframes slider{from{transform:translateX(-40px);opacity:.4}to{transform:none;opacity:1}}
+.recgrid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(300px,400px) minmax(0,1fr);gap:16px}
+.wavecard{background:var(--navy);border-radius:22px;padding:20px;display:flex;flex-direction:column;gap:14px;color:#fff}
+.wave{height:120px;display:flex;align-items:center;gap:3px}
+.wave span{flex:1;border-radius:999px;background:#334E8C;min-height:6%;transition:height .09s linear}
+.wave.on span{background:#60A5FA}
+.recpill{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:8px 16px;font-weight:800;font-size:15px;background:#F1F5F9;color:#475569}
+.recpill i{width:12px;height:12px;border-radius:999px;background:#94A3B8}
+.recpill.on{background:#FEE2E2;color:#991B1B}.recpill.on i{background:#DC2626;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+.livetx{flex:1;max-height:none;font-size:19px}
+.livetx .ts{font-size:12px;font-weight:700;color:#94A3B8;margin-right:8px}
+.livetx p.star .ts{color:#92400E}
+.livetx mark{background:#DBEAFE;color:#1E3A8A;border-radius:4px;padding:0 3px}
+.caret{animation:blink 1s infinite;margin-left:3px}
+@media (orientation:portrait),(max-width:900px){.recgrid{grid-template-columns:1fr}.livetx{min-height:260px}}
+@media (min-width:761px) and (orientation:landscape){body.recfit main{height:100vh;height:100dvh;overflow:hidden}}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:14px 22px;border-radius:14px;font-weight:600;z-index:60}
 /* Today screen: fit everything on one tablet screen, no page scrolling */
 @media (min-width:761px){

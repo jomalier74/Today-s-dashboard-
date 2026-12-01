@@ -16,6 +16,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.WindowManager;
 import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaCodecInfo;
+import android.media.MediaMuxer;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -68,6 +71,20 @@ public class MainActivity extends Activity {
     private static final int REQ_ATT = 44;
     private static final int REQ_CAM = 45;
     private File camFile;
+    // live recording: one microphone stream -> saved sound (AAC) + live words (on-device speech)
+    private AudioRecord liveAr;
+    private MediaCodec liveEnc;
+    private MediaMuxer liveMux;
+    private int liveTrack = -1;
+    private boolean liveMuxStarted = false;
+    private ParcelFileDescriptor livePipeRead;
+    private volatile OutputStream livePipeOut;
+    private SpeechRecognizer liveRec;
+    private Thread liveThread;
+    private volatile boolean liveRunning = false;
+    private volatile boolean livePaused = false;
+    private long liveSamples = 0;
+    private static final int LIVE_RATE = 16000;
     private static final String HOME = "https://appassets.androidplatform.net/assets/www/index.html#today";
     private WebView web;
 
@@ -438,6 +455,175 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean canLiveWords() {
+        return Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this);
+    }
+
+    private void liveBegin(String id) {
+        try {
+            int min = AudioRecord.getMinBufferSize(LIVE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            liveAr = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, LIVE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 8192) * 2);
+            MediaFormat f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, LIVE_RATE, 1);
+            f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, 32000);
+            f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
+            liveEnc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+            liveEnc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            liveEnc.start();
+            liveMux = new MediaMuxer(audioFile(id).getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            liveTrack = -1;
+            liveMuxStarted = false;
+            liveSamples = 0;
+            livePipeOut = null;
+            if (canLiveWords()) {
+                try {
+                    ParcelFileDescriptor[] p = ParcelFileDescriptor.createPipe();
+                    livePipeRead = p[0];
+                    livePipeOut = new ParcelFileDescriptor.AutoCloseOutputStream(p[1]);
+                    startLiveRecognizer();
+                } catch (Exception e) { livePipeOut = null; tx("lerror", "unsupported"); }
+            } else tx("lerror", "unsupported");
+            liveAr.startRecording();
+            liveRunning = true;
+            livePaused = false;
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            liveThread = new Thread(this::liveLoop);
+            liveThread.start();
+            tx("astate", "recording");
+        } catch (Exception e) {
+            tx("aerror", "Could not start recording: " + e.getMessage());
+            liveRunning = false;
+            try { if (liveAr != null) liveAr.release(); } catch (Exception ignored) { }
+            liveAr = null;
+        }
+    }
+
+    private void startLiveRecognizer() {
+        liveRec = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+        final Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+        i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, livePipeRead);
+        i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
+        i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+        i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, LIVE_RATE);
+        i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE);
+        liveRec.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle b) { tx("lstate", "listening"); }
+            @Override public void onBeginningOfSpeech() { }
+            @Override public void onRmsChanged(float v) { }
+            @Override public void onBufferReceived(byte[] b) { }
+            @Override public void onEndOfSpeech() { }
+            @Override public void onEvent(int t, Bundle b) { }
+            @Override public void onPartialResults(Bundle b) {
+                ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (r != null && !r.isEmpty()) tx("partial", r.get(0));
+            }
+            @Override public void onSegmentResults(Bundle b) {
+                ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (r != null && !r.isEmpty() && r.get(0).trim().length() > 0) tx("final", r.get(0));
+            }
+            @Override public void onEndOfSegmentedSession() { tx("lstate", "ended"); }
+            @Override public void onResults(Bundle b) {
+                ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (r != null && !r.isEmpty() && r.get(0).trim().length() > 0) tx("final", r.get(0));
+            }
+            @Override public void onError(int e) {
+                livePipeOut = null;
+                if (e == 12 || e == 13) {
+                    try { liveRec.triggerModelDownload(i); } catch (Exception ignored) { }
+                    tx("lerror", "download");
+                } else tx("lerror", "stopped");
+            }
+        });
+        liveRec.startListening(i);
+    }
+
+    private void liveLoop() {
+        byte[] buf = new byte[3200];
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        long lastLevel = 0;
+        try {
+            while (liveRunning) {
+                int n = liveAr.read(buf, 0, buf.length);
+                if (n <= 0) continue;
+                long now = System.currentTimeMillis();
+                if (now - lastLevel > 90) {
+                    lastLevel = now;
+                    double sum = 0;
+                    for (int k = 0; k + 1 < n; k += 2) { short v = (short) ((buf[k] & 0xff) | (buf[k + 1] << 8)); sum += (double) v * v; }
+                    double rms = Math.sqrt(sum / Math.max(1, n / 2));
+                    tx("level", livePaused ? "0" : String.valueOf(Math.min(1.0, rms / 5000.0)));
+                }
+                if (livePaused) continue;
+                encode(buf, n, info, false);
+                OutputStream po = livePipeOut;
+                if (po != null) { try { po.write(buf, 0, n); } catch (Exception e) { livePipeOut = null; } }
+            }
+            encode(buf, 0, info, true);
+        } catch (Exception ignored) {
+        } finally {
+            try { if (liveMuxStarted) liveMux.stop(); } catch (Exception ignored) { }
+            try { liveMux.release(); } catch (Exception ignored) { }
+            try { liveEnc.stop(); liveEnc.release(); } catch (Exception ignored) { }
+            try { liveAr.stop(); liveAr.release(); } catch (Exception ignored) { }
+            try { OutputStream po = livePipeOut; livePipeOut = null; if (po != null) po.close(); } catch (Exception ignored) { }
+            liveAr = null;
+            main.post(() -> {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                tx("astate", "stopped");
+                main.postDelayed(() -> { if (liveRec != null && !liveRunning) { try { liveRec.destroy(); } catch (Exception ignored) { } liveRec = null; } }, 6000);
+            });
+        }
+    }
+
+    private void encode(byte[] data, int n, MediaCodec.BufferInfo info, boolean eos) {
+        int off = 0;
+        boolean queuedEos = false;
+        int guard = 0;
+        while ((off < n || (eos && !queuedEos)) && guard++ < 500) {
+            int ii = liveEnc.dequeueInputBuffer(10000);
+            if (ii >= 0) {
+                ByteBuffer ib = liveEnc.getInputBuffer(ii);
+                ib.clear();
+                int len = Math.min(n - off, ib.remaining());
+                if (len > 0) ib.put(data, off, len);
+                long pts = liveSamples * 1000000L / LIVE_RATE;
+                liveSamples += len / 2;
+                off += len;
+                boolean last = eos && off >= n;
+                liveEnc.queueInputBuffer(ii, 0, Math.max(0, len), pts, last ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0);
+                if (last) queuedEos = true;
+            }
+            drain(info, false);
+        }
+        if (eos) drain(info, true);
+    }
+
+    private void drain(MediaCodec.BufferInfo info, boolean untilEos) {
+        int idle = 0;
+        while (true) {
+            int oi = liveEnc.dequeueOutputBuffer(info, untilEos ? 10000 : 0);
+            if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (!untilEos || ++idle > 100) break;
+            } else if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (!liveMuxStarted) { liveTrack = liveMux.addTrack(liveEnc.getOutputFormat()); liveMux.start(); liveMuxStarted = true; }
+            } else if (oi >= 0) {
+                ByteBuffer ob = liveEnc.getOutputBuffer(oi);
+                if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) info.size = 0;
+                if (ob != null && info.size > 0 && liveMuxStarted) {
+                    ob.position(info.offset);
+                    ob.limit(info.offset + info.size);
+                    liveMux.writeSampleData(liveTrack, ob, info);
+                }
+                liveEnc.releaseOutputBuffer(oi, false);
+                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
+            }
+        }
+    }
+
     private void closeQuietly(ParcelFileDescriptor p) { try { p.close(); } catch (Exception ignored) { } }
 
     private void needMic(Runnable r) {
@@ -513,6 +699,21 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean canRecordAudio() { return true; }
+
+        @JavascriptInterface
+        public boolean canLive() { return canLiveWords(); }
+
+        @JavascriptInterface
+        public void liveStart(String id) { runOnUiThread(() -> needMic(() -> liveBegin(id))); }
+
+        @JavascriptInterface
+        public void livePause() { livePaused = true; }
+
+        @JavascriptInterface
+        public void liveResume() { livePaused = false; }
+
+        @JavascriptInterface
+        public void liveStop() { liveRunning = false; }
 
         @JavascriptInterface
         public boolean canTranscribeFile() { return Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(MainActivity.this); }

@@ -754,6 +754,9 @@ V.classes = () => {
 // ---------- class recording ----------
 const REC = { running: false, chunks: [], partial: '', start: 0, elapsed: 0, timer: null, web: null, classHint: '', saving: false, err: '', mode: '', stars: [], audioId: null };
 const HAS_AUDIO = () => !!(window.Android && window.Android.canRecordAudio);
+const HAS_LIVE = () => { try { return !!(window.Android && window.Android.canLive && window.Android.canLive()); } catch (e) { return false; } };
+const isSnd = () => REC.mode === 'sound' || REC.mode === 'live';
+REC.levels = new Array(44).fill(0); REC.liveErr = '';
 const recNow = () => REC.elapsed + (REC.running ? Date.now() - REC.start : 0);
 const STOP = new Set('a an the and or but so of to in on at for with by from as is are was were be been being it its this that these those there here we you they he she i me my our your their them us do does did not no yes if then than just like um uh okay ok so right gonna going get got have has had can could would should will what when where which who how why all some any more most very really also about into out up down over again one two three'.split(' '));
 const CUE_IMPORTANT = /\b(important|remember|don'?t forget|make sure|pay attention|write (this|that) down|key (point|idea|term|concept)|on the (test|quiz|exam|final)|will be (on|tested)|you need to know|definition|main idea)\b/i;
@@ -788,8 +791,10 @@ function summarize(chunks) {
 }
 function recStart() {
   REC.err = ''; REC.running = true; REC.start = Date.now();
-  if (!REC.mode) REC.mode = HAS_AUDIO() ? 'sound' : 'words';
-  if (REC.mode === 'sound') {
+  if (!REC.mode) REC.mode = HAS_LIVE() ? 'live' : HAS_AUDIO() ? 'sound' : 'words';
+  if (REC.mode === 'live') {
+    if (!REC.audioId) { REC.audioId = uid(); REC.liveErr = ''; window.Android.liveStart(REC.audioId); } else window.Android.liveResume();
+  } else if (REC.mode === 'sound') {
     if (!REC.audioId) { REC.audioId = uid(); window.Android.audioStart(REC.audioId); } else window.Android.audioResume();
   } else if (window.Android && window.Android.startTranscribe) window.Android.startTranscribe();
   else {
@@ -807,10 +812,11 @@ function recStart() {
 }
 function recPause() {
   REC.running = false; REC.elapsed += Date.now() - REC.start; clearInterval(REC.timer);
-  if (REC.mode === 'sound') { if (window.Android) window.Android.audioPause(); }
+  if (REC.mode === 'live') { if (window.Android) window.Android.livePause(); }
+  else if (REC.mode === 'sound') { if (window.Android) window.Android.audioPause(); }
   else if (window.Android && window.Android.stopTranscribe) window.Android.stopTranscribe();
   if (REC.web) { try { REC.web.stop(); } catch (x) {} REC.web = null; }
-  if (REC.partial) { REC.chunks.push({ t: REC.partial, star: false }); REC.partial = ''; }
+  if (REC.partial) { REC.chunks.push({ t: REC.partial, star: false, ms: recNow() }); REC.partial = ''; }
   render();
 }
 const fmtDur = (ms) => { const s = Math.floor(ms / 1000); return (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60); };
@@ -818,19 +824,37 @@ window.__tx = (type, text) => {
   if (type === 'att') { attAdded(text); return; }
   if (type === 'atterr') { if (text) toast(text); return; }
   if (type === 'aerror') { REC.err = text; REC.running = false; clearInterval(REC.timer); if (route === 'record') render(); return; }
-  if (type === 'astate') return;
+  if (type === 'astate' || type === 'lstate') return;
+  if (type === 'level') { const v = +text || 0; REC.levels.push(v); REC.levels.shift(); const w = document.getElementById('wave'); if (w) { const bars = w.children; for (let i = 0; i < bars.length; i++) bars[i].style.height = Math.max(6, Math.round(REC.levels[i] * 100)) + '%'; } return; }
+  if (type === 'lerror') { REC.liveErr = text; if (route === 'record') render(); return; }
   if (['fseg', 'fdone', 'ferror', 'fstate', 'pdone', 'perror'].includes(type) || (TX.aloud && (type === 'final' || type === 'partial'))) { txEvent(type, text); return; }
-  if (type === 'final') { REC.chunks.push({ t: text.trim(), star: false }); REC.partial = ''; }
+  if (type === 'final') { REC.chunks.push({ t: text.trim(), star: false, ms: recNow() }); REC.partial = ''; }
   else if (type === 'partial') REC.partial = text;
   else if (type === 'error') { REC.err = text; REC.running = false; clearInterval(REC.timer); }
   if (route === 'record') {
     const box = document.getElementById('rectx');
     if (box && type !== 'error') {
-      box.innerHTML = recTranscriptHTML(); box.scrollTop = box.scrollHeight;
+      box.innerHTML = REC.mode === 'live' ? liveTxHTML() : recTranscriptHTML(); box.scrollTop = box.scrollHeight;
       const c = document.getElementById('reccount'); if (c) c.textContent = REC.chunks.length + ' lines';
+      const tg = document.getElementById('livetags'); if (tg) tg.innerHTML = liveTagsHTML();
+      const wc = document.getElementById('wordcount'); if (wc) wc.textContent = recText().split(/\s+/).filter(Boolean).length;
     } else render();
   }
 };
+function liveTerms() { return summarize(REC.chunks).terms.map((t) => t.q.toLowerCase()); }
+function liveTxHTML() {
+  const terms = liveTerms();
+  const mark = (t) => { let h = esc(t); terms.forEach((w) => { const re = new RegExp('\\b(' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')\\b', 'i'); h = h.replace(re, '<mark>$1</mark>'); }); return h; };
+  const rows = REC.chunks.map((c, i) => `<p class="${c.star ? 'star' : ''}" data-a="recstar" data-i="${i}"><span class="ts">${fmtDur(c.ms || 0)}</span>${mark(c.t)}</p>`).join('');
+  return rows + (REC.partial ? `<p class="partial"><span class="ts">${fmtDur(recNow())}</span>${esc(REC.partial)}<span class="caret">▍</span></p>` : '') || '<p class="muted">Words will appear here as the teacher talks…</p>';
+}
+function liveTagsHTML() {
+  const txt = recText(); const n = liveTerms().length; const out = [];
+  if (/\b(test|quiz|exam|final)\b/i.test(txt)) out.push('<span class="chip c-orange">Test mentioned</span>');
+  if (/\b(homework|due|assignment|turn in)\b/i.test(txt)) out.push('<span class="chip c-yellow">Homework mentioned</span>');
+  if (n) out.push(`<span class="chip c-blue">${n} term${n > 1 ? 's' : ''} found</span>`);
+  return out.join('');
+}
 function recTranscriptHTML() {
   return REC.chunks.map((c, i) => `<p class="${c.star ? 'star' : ''}" data-a="recstar" data-i="${i}">${c.star ? I(IC.starf, 16) + ' ' : ''}${esc(c.t)}</p>`).join('') + (REC.partial ? `<p class="partial">${esc(REC.partial)}</p>` : '') || '<p class="muted">Words will appear here as the teacher talks…</p>';
 }
@@ -841,7 +865,7 @@ V.record = () => {
     if (!REC.pickClass) REC.pickClass = guess;
     return `<div class="card" style="max-width:760px;width:100%;align-self:center;gap:14px">
       <h1 class="title">Which class was this?</h1>
-      <div class="sub">${REC.mode === 'sound' ? 'Sound recording · ' + fmtDur(REC.elapsed) + ' · ' + REC.stars.length + ' bookmarks' : REC.chunks.length + ' lines · ' + fmtDur(REC.elapsed)}</div>
+      <div class="sub">${isSnd() ? 'Sound recording · ' + fmtDur(REC.elapsed) + ' · ' + REC.stars.length + ' bookmarks' : REC.chunks.length + ' lines · ' + fmtDur(REC.elapsed)}</div>
       <div class="row wrap" style="gap:8px">${cls.map((c) => `<button class="chipbtn ${REC.pickClass === c.id ? 'on' : ''}" data-a="rec-pick" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chipbtn ${REC.pickClass === '' ? 'on' : ''}" data-a="rec-pick" data-id="">No class / other</button></div>
       <label class="f">Title<input type="text" id="rectitle" value="${esc((cls.find((c) => c.id === REC.pickClass) || { name: 'Class' }).name + ' – ' + new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}"></label>
       <div class="row" style="gap:10px"><button class="btn green" style="min-height:60px;font-size:18px" data-a="rec-save">Save and make summary</button><button class="btn ghost" data-a="rec-back">Keep recording</button><button class="btn ghost" data-a="rec-discard" style="margin-left:auto">Delete it</button></div>
@@ -849,23 +873,37 @@ V.record = () => {
   }
   const has = REC.chunks.length || REC.partial;
   const started = REC.running || REC.elapsed > 0;
-  if (!REC.mode) REC.mode = HAS_AUDIO() ? 'sound' : 'words';
-  if (REC.mode === 'sound') {
-    return `<div class="row between wrap" style="gap:12px"><div><div class="sub">Records the sound. The words are written out after class.</div><h1 class="title">Record class</h1></div>
-      <div class="row" style="gap:10px;align-items:center"><span class="recdot ${REC.running ? 'on' : ''}"></span><span class="big-num" style="font-size:34px" id="rectime">${fmtDur(recNow())}</span></div></div>
-    ${!started && HAS_AUDIO() ? `<div class="row wrap" style="gap:8px"><button class="chipbtn on" data-a="rec-mode" data-v="sound">Sound + words after class</button><button class="chipbtn" data-a="rec-mode" data-v="words">Live words only</button></div>` : ''}
+  if (!REC.mode) REC.mode = HAS_LIVE() ? 'live' : HAS_AUDIO() ? 'sound' : 'words';
+  if (isSnd()) {
+    const cl = S.settings.schedule.find((x) => x.id === REC.classHint) || nowNext().now;
+    const sub = cl ? [cl.room ? 'Room ' + cl.room : '', cl.teacher || ''].filter(Boolean).join(' · ') : '';
+    const live = REC.mode === 'live' && !REC.liveErr;
+    const modeChips = !started ? `<div class="row wrap" style="gap:8px">${HAS_LIVE() ? `<button class="chipbtn ${REC.mode === 'live' ? 'on' : ''}" data-a="rec-mode" data-v="live">Sound + live words</button>` : ''}<button class="chipbtn ${REC.mode === 'sound' ? 'on' : ''}" data-a="rec-mode" data-v="sound">Sound only (words after class)</button><button class="chipbtn" data-a="rec-mode" data-v="words">Live words only</button></div>` : '';
+    const errMsg = REC.liveErr === 'download' ? 'The tablet is downloading its speech pack, so live words are paused. The sound is still recording, and the words will be written out after class.'
+      : REC.liveErr ? 'Live words stopped, but the sound is still recording. The words will be written out after class.' : '';
+    return `<div class="row between wrap" style="gap:12px"><div><div class="sub">${esc(sub || 'Record class')}${sub ? ' · ' : ' · '}${new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</div><h1 class="title">${esc(cl ? cl.name : 'Class')} <span class="muted" style="font-size:.7em;font-weight:600">· Recording</span></h1></div>
+      <span class="recpill ${REC.running ? 'on' : ''}"><i></i>${REC.running ? 'REC' : started ? 'PAUSED' : 'READY'} <span id="rectime">${fmtDur(recNow())}</span></span></div>
+    ${modeChips}
     ${REC.err ? `<div class="focusmsg"><span><b style="font-size:16px">${esc(REC.err)}</b></span></div>` : ''}
-    <div class="card" style="align-items:center;justify-content:center;gap:16px;flex:1;min-height:220px">
-      <div class="micbig ${REC.running ? 'on' : ''}">${I(IC.mic, 64)}</div>
-      <div class="sub" style="font-size:18px">${REC.running ? 'Recording… put the tablet near the teacher' : started ? 'Paused' : 'Ready'}</div>
-      <div class="row wrap" style="gap:12px;justify-content:center">
-        ${REC.running ? `<button class="btn" style="min-height:64px;font-size:19px;background:#334155" data-a="rec-pause">Pause</button>` : `<button class="btn" style="min-height:64px;font-size:19px;background:#DC2626" data-a="rec-start">${I(IC.rec, 22)} ${started ? 'Resume' : 'Start recording'}</button>`}
-        <button class="btn" style="min-height:64px;font-size:19px;background:#F59E0B;color:#422006" data-a="rec-important">${I(IC.starf, 22)} Important!</button>
-        <button class="btn green" style="min-height:64px;font-size:19px" data-a="rec-stop">Stop &amp; save</button>
+    ${errMsg ? `<div class="focusmsg"><span>${esc(errMsg)}</span></div>` : ''}
+    <div class="recgrid">
+      <div style="display:flex;flex-direction:column;gap:14px;min-height:0">
+        <div class="wavecard"><div class="lbl" style="color:#93C5FD">${REC.running ? 'LISTENING' : started ? 'PAUSED' : 'READY'}</div>
+          <div class="wave ${REC.running ? 'on' : ''}" id="wave" role="img" aria-label="Sound level">${REC.levels.map((v) => `<span style="height:${Math.max(6, Math.round(v * 100))}%"></span>`).join('')}</div>
+          <div class="row between small" style="color:#CBD5E1"><span>${live ? 'Words: <b id="wordcount">' + recText().split(/\s+/).filter(Boolean).length + '</b>' : 'Sound is being saved'}</span><span>${REC.stars.length} bookmark${REC.stars.length === 1 ? '' : 's'}</span></div></div>
+        <div class="card" style="gap:10px">
+          <div class="row" style="gap:10px">${REC.running ? `<button class="btn" style="flex:1;min-height:60px;font-size:18px;background:#334155" data-a="rec-pause">Pause</button>` : `<button class="btn" style="flex:1;min-height:60px;font-size:18px;background:#DC2626" data-a="rec-start">${I(IC.rec, 22)} ${started ? 'Resume' : 'Start'}</button>`}
+            <button class="btn green" style="flex:1;min-height:60px;font-size:18px" data-a="rec-stop">Stop &amp; save</button></div>
+          <button class="btn" style="min-height:64px;font-size:20px;background:#F59E0B;color:#422006" data-a="rec-important">${I(IC.starf, 22)} Important!</button>
+          <div class="row wrap" id="recstars" style="gap:6px;align-items:center">${REC.stars.length ? '<span class="small muted">Bookmarks:</span>' + REC.stars.map((m) => `<span class="chip c-yellow">${fmtDur(m)}</span>`).join('') : ''}</div>
+        </div>
       </div>
-      <div class="row wrap" id="recstars" style="gap:6px;justify-content:center">${REC.stars.map((m) => `<span class="chip c-yellow">${I(IC.starf, 12)} ${fmtDur(m)}</span>`).join('')}</div>
-    </div>
-    <div class="small muted">Tap Important! when the teacher says something important. It becomes a bookmark you can jump to later.</div>`;
+      <div class="card" style="min-height:0;gap:10px">
+        <div class="row between wrap" style="gap:8px"><span class="lbl" style="color:#1D4ED8">${live ? 'LIVE TRANSCRIPT' : 'TRANSCRIPT'}</span><span class="row wrap" id="livetags" style="gap:6px">${live ? liveTagsHTML() : ''}</span></div>
+        ${live ? `<div class="rectx livetx" id="rectx">${liveTxHTML()}</div><div class="small muted">Tap any line to star it. Blue words become flashcards.</div>`
+          : `<div class="empty" style="flex:1;display:flex;align-items:center;justify-content:center">The words will be written out after class, together with the summary.</div>`}
+      </div>
+    </div>`;
   }
   return `<div class="row between wrap" style="gap:12px"><div><div class="sub">The tablet writes down what the teacher says</div><h1 class="title">Record class</h1></div>
       <div class="row" style="gap:10px;align-items:center"><span class="recdot ${REC.running ? 'on' : ''}"></span><span class="big-num" style="font-size:34px" id="rectime">${fmtDur(REC.elapsed + (REC.running ? Date.now() - REC.start : 0))}</span><span class="sub" id="reccount">${REC.chunks.length} lines</span></div></div>
@@ -1329,6 +1367,7 @@ function render() {
   const land = window.matchMedia('(orientation: landscape)').matches;
   document.body.classList.toggle('fit', (route === 'today' || route === 'calendar') && land);
   document.body.classList.toggle('home', route === 'today');
+  document.body.classList.toggle('recfit', route === 'record' && !REC.saving);
   const inGame = route === 'learn' && learnState.mode;
   document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame || ['today', 'learn', 'record', 'lectures'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
   if (route === 'today') { paintTimer(); tickClock(); }
@@ -1402,18 +1441,18 @@ document.addEventListener('click', (e) => {
     case 'rec-start': recStart(); break;
     case 'rec-pause': recPause(); break;
     case 'rec-mode': REC.mode = el.dataset.v; render(); break;
-    case 'rec-important': { if (REC.mode === 'sound') { if (!REC.running) { toast('Start recording first'); break; } const m = recNow(); REC.stars.push(m); toast('Bookmarked ' + fmtDur(m)); const b = document.getElementById('recstars'); if (b) b.innerHTML = REC.stars.map((x) => `<span class="chip c-yellow">${I(IC.starf, 12)} ${fmtDur(x)}</span>`).join(''); break; }
+    case 'rec-important': { if (isSnd()) { if (!REC.running) { toast('Start recording first'); break; } const m = recNow(); REC.stars.push(m); if (REC.mode === 'live') { if (REC.partial) { REC.chunks.push({ t: REC.partial, star: true, ms: m }); REC.partial = ''; } else if (REC.chunks.length) REC.chunks[REC.chunks.length - 1].star = true; const bx = document.getElementById('rectx'); if (bx) bx.innerHTML = liveTxHTML(); } toast('Bookmarked ' + fmtDur(m)); const b = document.getElementById('recstars'); if (b) b.innerHTML = '<span class="small muted">Bookmarks:</span>' + REC.stars.map((x) => `<span class="chip c-yellow">${fmtDur(x)}</span>`).join(''); break; }
       if (!REC.chunks.length && !REC.partial) { toast('Nothing to mark yet'); break; } if (REC.partial) { REC.chunks.push({ t: REC.partial, star: true }); REC.partial = ''; } else if (REC.chunks.length) REC.chunks[REC.chunks.length - 1].star = true; toast('Marked important'); const b = document.getElementById('rectx'); if (b) b.innerHTML = recTranscriptHTML(); break; }
-    case 'recstar': { const c = REC.chunks[+el.dataset.i]; if (c) { c.star = !c.star; const b = document.getElementById('rectx'); if (b) b.innerHTML = recTranscriptHTML(); } break; }
-    case 'rec-stop': if (REC.mode === 'sound' ? !recNow() : (!REC.chunks.length && !REC.partial)) { toast('Nothing recorded yet'); break; } if (REC.running) recPause(); if (REC.mode === 'sound' && window.Android) window.Android.audioStop(); REC.saving = true; REC.pickClass = null; render(); break;
+    case 'recstar': { const c = REC.chunks[+el.dataset.i]; if (c) { c.star = !c.star; const b = document.getElementById('rectx'); if (b) b.innerHTML = REC.mode === 'live' ? liveTxHTML() : recTranscriptHTML(); } break; }
+    case 'rec-stop': if (isSnd() ? !recNow() : (!REC.chunks.length && !REC.partial)) { toast('Nothing recorded yet'); break; } if (REC.running) recPause(); if (window.Android) { if (REC.mode === 'live') window.Android.liveStop(); else if (REC.mode === 'sound') window.Android.audioStop(); } REC.saving = true; REC.pickClass = null; render(); break;
     case 'rec-back': REC.saving = false; render(); break;
     case 'rec-pick': REC.pickClass = el.dataset.id; { const t = document.getElementById('rectitle'); const c = S.settings.schedule.find((x) => x.id === REC.pickClass); if (t) t.value = (c ? c.name : 'Class') + ' – ' + new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); } el.parentElement.querySelectorAll('.chipbtn').forEach((b) => b.classList.toggle('on', b === el)); break;
-    case 'rec-discard': if (confirmLite(el)) { if (REC.audioId && window.Android) window.Android.audioDelete(REC.audioId); Object.assign(REC, { chunks: [], partial: '', elapsed: 0, saving: false, classHint: '', stars: [], audioId: null, mode: '' }); location.hash = '#today'; } break;
+    case 'rec-discard': if (confirmLite(el)) { if (REC.audioId && window.Android) window.Android.audioDelete(REC.audioId); Object.assign(REC, { chunks: [], partial: '', elapsed: 0, saving: false, classHint: '', stars: [], audioId: null, mode: '', liveErr: '' }); REC.levels.fill(0); location.hash = '#today'; } break;
     case 'rec-save': {
       const L = { id: uid(), title: (document.getElementById('rectitle') || {}).value || 'Class', classId: REC.pickClass || '', date: Date.now(), ms: REC.elapsed, chunks: REC.chunks.slice() };
-      L.audioId = REC.audioId; L.stars = REC.stars.slice(); L.needsTx = REC.mode === 'sound';
+      L.audioId = REC.audioId; L.stars = REC.stars.slice(); L.needsTx = REC.mode === 'sound' || (REC.mode === 'live' && (!!REC.liveErr || !REC.chunks.length));
       L.sum = summarize(L.chunks); S.lectures.push(L); addPoints(15); save();
-      Object.assign(REC, { chunks: [], partial: '', elapsed: 0, saving: false, classHint: '', stars: [], audioId: null, mode: '' });
+      Object.assign(REC, { chunks: [], partial: '', elapsed: 0, saving: false, classHint: '', stars: [], audioId: null, mode: '', liveErr: '' }); REC.levels.fill(0);
       lecSel = L.id; location.hash = '#lectures';
       if (L.needsTx) setTimeout(() => txStart(L), 400); else toast('Saved with a summary. +15 pts');
       break;
