@@ -727,7 +727,9 @@ V.classes = () => {
 };
 
 // ---------- class recording ----------
-const REC = { running: false, chunks: [], partial: '', start: 0, elapsed: 0, timer: null, web: null, classHint: '', saving: false, err: '' };
+const REC = { running: false, chunks: [], partial: '', start: 0, elapsed: 0, timer: null, web: null, classHint: '', saving: false, err: '', mode: '', stars: [], audioId: null };
+const HAS_AUDIO = () => !!(window.Android && window.Android.canRecordAudio);
+const recNow = () => REC.elapsed + (REC.running ? Date.now() - REC.start : 0);
 const STOP = new Set('a an the and or but so of to in on at for with by from as is are was were be been being it its this that these those there here we you they he she i me my our your their them us do does did not no yes if then than just like um uh okay ok so right gonna going get got have has had can could would should will what when where which who how why all some any more most very really also about into out up down over again one two three'.split(' '));
 const CUE_IMPORTANT = /\b(important|remember|don'?t forget|make sure|pay attention|write (this|that) down|key (point|idea|term|concept)|on the (test|quiz|exam|final)|will be (on|tested)|you need to know|definition|main idea)\b/i;
 const CUE_HW = /\b(homework|due|assignment|turn (it )?in|read (pages?|chapter)|worksheet|project|essay|lab report|test|quiz|exam|study for|tomorrow|next class|by (monday|tuesday|wednesday|thursday|friday))\b/i;
@@ -761,7 +763,10 @@ function summarize(chunks) {
 }
 function recStart() {
   REC.err = ''; REC.running = true; REC.start = Date.now();
-  if (window.Android && window.Android.startTranscribe) window.Android.startTranscribe();
+  if (!REC.mode) REC.mode = HAS_AUDIO() ? 'sound' : 'words';
+  if (REC.mode === 'sound') {
+    if (!REC.audioId) { REC.audioId = uid(); window.Android.audioStart(REC.audioId); } else window.Android.audioResume();
+  } else if (window.Android && window.Android.startTranscribe) window.Android.startTranscribe();
   else {
     const R = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!R) { REC.running = false; REC.err = 'This device can\'t write down speech. Use the app on the tablet, or Chrome on a computer.'; render(); return; }
@@ -777,13 +782,17 @@ function recStart() {
 }
 function recPause() {
   REC.running = false; REC.elapsed += Date.now() - REC.start; clearInterval(REC.timer);
-  if (window.Android && window.Android.stopTranscribe) window.Android.stopTranscribe();
+  if (REC.mode === 'sound') { if (window.Android) window.Android.audioPause(); }
+  else if (window.Android && window.Android.stopTranscribe) window.Android.stopTranscribe();
   if (REC.web) { try { REC.web.stop(); } catch (x) {} REC.web = null; }
   if (REC.partial) { REC.chunks.push({ t: REC.partial, star: false }); REC.partial = ''; }
   render();
 }
 const fmtDur = (ms) => { const s = Math.floor(ms / 1000); return (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60); };
 window.__tx = (type, text) => {
+  if (type === 'aerror') { REC.err = text; REC.running = false; clearInterval(REC.timer); if (route === 'record') render(); return; }
+  if (type === 'astate') return;
+  if (['fseg', 'fdone', 'ferror', 'fstate', 'pdone', 'perror'].includes(type) || (TX.aloud && (type === 'final' || type === 'partial'))) { txEvent(type, text); return; }
   if (type === 'final') { REC.chunks.push({ t: text.trim(), star: false }); REC.partial = ''; }
   else if (type === 'partial') REC.partial = text;
   else if (type === 'error') { REC.err = text; REC.running = false; clearInterval(REC.timer); }
@@ -805,15 +814,35 @@ V.record = () => {
     if (!REC.pickClass) REC.pickClass = guess;
     return `<div class="card" style="max-width:760px;width:100%;align-self:center;gap:14px">
       <h1 class="title">Which class was this?</h1>
-      <div class="sub">${REC.chunks.length} lines · ${fmtDur(REC.elapsed)}</div>
+      <div class="sub">${REC.mode === 'sound' ? 'Sound recording · ' + fmtDur(REC.elapsed) + ' · ' + REC.stars.length + ' bookmarks' : REC.chunks.length + ' lines · ' + fmtDur(REC.elapsed)}</div>
       <div class="row wrap" style="gap:8px">${cls.map((c) => `<button class="chipbtn ${REC.pickClass === c.id ? 'on' : ''}" data-a="rec-pick" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chipbtn ${REC.pickClass === '' ? 'on' : ''}" data-a="rec-pick" data-id="">No class / other</button></div>
       <label class="f">Title<input type="text" id="rectitle" value="${esc((cls.find((c) => c.id === REC.pickClass) || { name: 'Class' }).name + ' – ' + new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}"></label>
       <div class="row" style="gap:10px"><button class="btn green" style="min-height:60px;font-size:18px" data-a="rec-save">Save and make summary</button><button class="btn ghost" data-a="rec-back">Keep recording</button><button class="btn ghost" data-a="rec-discard" style="margin-left:auto">Delete it</button></div>
     </div>`;
   }
   const has = REC.chunks.length || REC.partial;
+  const started = REC.running || REC.elapsed > 0;
+  if (!REC.mode) REC.mode = HAS_AUDIO() ? 'sound' : 'words';
+  if (REC.mode === 'sound') {
+    return `<div class="row between wrap" style="gap:12px"><div><div class="sub">Records the sound. The words are written out after class.</div><h1 class="title">Record class</h1></div>
+      <div class="row" style="gap:10px;align-items:center"><span class="recdot ${REC.running ? 'on' : ''}"></span><span class="big-num" style="font-size:34px" id="rectime">${fmtDur(recNow())}</span></div></div>
+    ${!started && HAS_AUDIO() ? `<div class="row wrap" style="gap:8px"><button class="chipbtn on" data-a="rec-mode" data-v="sound">Sound + words after class</button><button class="chipbtn" data-a="rec-mode" data-v="words">Live words only</button></div>` : ''}
+    ${REC.err ? `<div class="focusmsg"><span><b style="font-size:16px">${esc(REC.err)}</b></span></div>` : ''}
+    <div class="card" style="align-items:center;justify-content:center;gap:16px;flex:1;min-height:220px">
+      <div class="micbig ${REC.running ? 'on' : ''}">${I(IC.mic, 64)}</div>
+      <div class="sub" style="font-size:18px">${REC.running ? 'Recording… put the tablet near the teacher' : started ? 'Paused' : 'Ready'}</div>
+      <div class="row wrap" style="gap:12px;justify-content:center">
+        ${REC.running ? `<button class="btn" style="min-height:64px;font-size:19px;background:#334155" data-a="rec-pause">Pause</button>` : `<button class="btn" style="min-height:64px;font-size:19px;background:#DC2626" data-a="rec-start">${I(IC.rec, 22)} ${started ? 'Resume' : 'Start recording'}</button>`}
+        <button class="btn" style="min-height:64px;font-size:19px;background:#F59E0B;color:#422006" data-a="rec-important">${I(IC.starf, 22)} Important!</button>
+        <button class="btn green" style="min-height:64px;font-size:19px" data-a="rec-stop">Stop &amp; save</button>
+      </div>
+      <div class="row wrap" id="recstars" style="gap:6px;justify-content:center">${REC.stars.map((m) => `<span class="chip c-yellow">${I(IC.starf, 12)} ${fmtDur(m)}</span>`).join('')}</div>
+    </div>
+    <div class="small muted">Tap Important! when the teacher says something important. It becomes a bookmark you can jump to later.</div>`;
+  }
   return `<div class="row between wrap" style="gap:12px"><div><div class="sub">The tablet writes down what the teacher says</div><h1 class="title">Record class</h1></div>
       <div class="row" style="gap:10px;align-items:center"><span class="recdot ${REC.running ? 'on' : ''}"></span><span class="big-num" style="font-size:34px" id="rectime">${fmtDur(REC.elapsed + (REC.running ? Date.now() - REC.start : 0))}</span><span class="sub" id="reccount">${REC.chunks.length} lines</span></div></div>
+    ${!started && HAS_AUDIO() ? `<div class="row wrap" style="gap:8px"><button class="chipbtn" data-a="rec-mode" data-v="sound">Sound + words after class</button><button class="chipbtn on" data-a="rec-mode" data-v="words">Live words only</button></div>` : ''}
     ${REC.err ? `<div class="focusmsg"><span><b style="font-size:16px">${esc(REC.err)}</b></span></div>` : ''}
     <div class="row wrap" style="gap:12px">
       ${REC.running ? `<button class="btn" style="min-height:64px;font-size:19px;background:#334155" data-a="rec-pause">Pause</button>` : `<button class="btn" style="min-height:64px;font-size:19px;background:#DC2626" data-a="rec-start">${I(IC.rec, 22)} ${has ? 'Resume' : 'Start recording'}</button>`}
@@ -824,14 +853,80 @@ V.record = () => {
     <div class="small muted">Tip: put the tablet near the teacher, screen on. Tap any line to star it. Tap Important! when the teacher says something important.</div>`;
 };
 let lecSel = null;
+const TX = { lecId: null, running: false, aloud: false, status: '', msg: '' };
+function txStart(L) {
+  if (!L || !L.audioId) return;
+  TX.lecId = L.id; TX.msg = '';
+  if (window.Android && window.Android.canTranscribeFile && window.Android.canTranscribeFile()) {
+    L.chunks = []; TX.running = true; TX.status = 'Getting ready…'; window.Android.transcribeFile(L.audioId); render();
+  } else { TX.running = false; TX.msg = 'unsupported'; render(); }
+}
+function txAloud(L) {
+  if (!L || !L.audioId) return;
+  TX.lecId = L.id; TX.running = true; TX.aloud = true; TX.msg = ''; TX.status = 'Playing it out loud and writing it down… keep the room quiet';
+  L.chunks = []; window.Android.play(L.audioId, 0); window.Android.startTranscribe(); render();
+}
+function txFinish(stopped) {
+  const L = S.lectures.find((x) => x.id === TX.lecId);
+  if (TX.aloud && window.Android) { window.Android.stopTranscribe(); window.Android.pausePlay(); }
+  TX.running = false; TX.aloud = false; TX.status = '';
+  if (L) { L.sum = summarize(L.chunks); L.needsTx = false; save(); }
+  toast(stopped ? 'Stopped. Summary made from what was written.' : 'Done! Words written out and summary made.');
+  if (route === 'lectures') render();
+}
+let txSaveT;
+function txEvent(type, text) {
+  const L = S.lectures.find((x) => x.id === TX.lecId);
+  if (type === 'perror') { toast(text); return; }
+  if (type === 'pdone') { if (TX.aloud) txFinish(false); else paintPlayer(); return; }
+  if (!L) return;
+  if (type === 'fstate') TX.status = text === 'preparing' ? 'Getting the recording ready…' : 'Writing out the words…';
+  if (type === 'fseg' || type === 'final') { if (text.trim()) L.chunks.push({ t: text.trim(), star: false }); clearTimeout(txSaveT); txSaveT = setTimeout(() => save(), 1500); }
+  if (type === 'partial') return;
+  if (type === 'fdone') { txFinish(false); return; }
+  if (type === 'ferror') { TX.running = false; TX.msg = text; }
+  if (route === 'lectures' && lecSel === L.id) {
+    const box = document.getElementById('txlive'); const st = document.getElementById('txstatus');
+    if (box && type !== 'ferror') { box.innerHTML = L.chunks.slice(-6).map((c) => `<p>${esc(c.t)}</p>`).join(''); if (st) st.textContent = TX.status + ' ' + L.chunks.length + ' lines'; }
+    else render();
+  }
+}
+function playState() { try { const [p, d, on] = window.Android.playState().split(',').map(Number); return { pos: p, dur: d, playing: !!on }; } catch (e) { return { pos: 0, dur: 0, playing: false }; } }
+function paintPlayer() {
+  const el = document.getElementById('pl'); if (!el || !window.Android) return;
+  const st = playState(), L = S.lectures.find((x) => x.id === lecSel); const dur = st.dur || (L && L.ms) || 0;
+  document.getElementById('pltime').textContent = fmtDur(st.pos) + ' / ' + fmtDur(dur);
+  document.getElementById('plbar').style.width = (dur ? Math.min(100, st.pos / dur * 100) : 0) + '%';
+  document.getElementById('plbtn').innerHTML = st.playing ? 'Pause' : 'Play';
+}
+setInterval(() => { if (route === 'lectures' && document.getElementById('pl')) paintPlayer(); }, 500);
+function playerHTML(L) {
+  if (!L.audioId || !window.Android || !window.Android.play) return '';
+  const stars = (L.stars || []);
+  return `<div class="card" id="pl" style="gap:10px"><div class="row between wrap" style="gap:10px"><h2>Listen to the class</h2><span class="sub" id="pltime">00:00 / ${fmtDur(L.ms || 0)}</span></div>
+    <div class="plbar" data-a="p-seek"><i id="plbar"></i></div>
+    <div class="row wrap" style="gap:10px"><button class="btn ghost" data-a="p-back">−15 s</button><button class="btn" id="plbtn" data-a="p-play" style="min-width:120px">Play</button><button class="btn ghost" data-a="p-fwd">+15 s</button>
+      ${stars.length ? `<span class="sub" style="margin-left:8px">Bookmarks:</span>${stars.map((m) => `<button class="chip c-yellow" style="border:0;min-height:36px" data-a="p-jump" data-ms="${m}">${I(IC.starf, 12)} ${fmtDur(m)}</button>`).join('')}` : ''}</div></div>`;
+}
+function txPanelHTML(L) {
+  if (!L.audioId && !L.needsTx) return '';
+  if (TX.running && TX.lecId === L.id) return `<div class="card" style="gap:8px"><div class="row between"><h2>Writing out the words</h2><button class="btn ghost sm" data-a="tx-stop">Stop</button></div><div class="sub" id="txstatus">${esc(TX.status)} ${L.chunks.length} lines</div><div class="rectx" id="txlive" style="min-height:120px;max-height:220px">${L.chunks.slice(-6).map((c) => `<p>${esc(c.t)}</p>`).join('')}</div><div class="small muted">Keep the app open. This can take a few minutes.</div></div>`;
+  if (TX.lecId === L.id && TX.msg === 'download') return `<div class="focusmsg"><span><b style="font-size:16px">The tablet is downloading its speech pack.</b> Keep Wi-Fi on, wait a few minutes, then tap <b>Write out the words</b> again.</span></div><button class="btn" data-a="tx-start">Write out the words</button>`;
+  if (TX.lecId === L.id && TX.msg === 'unsupported') return `<div class="focusmsg"><span><b style="font-size:16px">This tablet can't write out a recording directly.</b> Instead, the app can play it out loud and write it down as it plays. It takes as long as the class. Keep the room quiet and the volume up.</span></div><button class="btn" data-a="tx-aloud">Play out loud and write it down</button>`;
+  if (TX.lecId === L.id && TX.msg) return `<div class="focusmsg"><span><b>${esc(TX.msg)}</b></span></div><button class="btn" data-a="tx-start">Try again</button>`;
+  if (L.needsTx || !L.chunks.length) return `<div class="card" style="gap:8px"><h2>Words not written out yet</h2><div class="row wrap" style="gap:10px"><button class="btn" data-a="tx-start">Write out the words</button></div></div>`;
+  return '';
+}
 function lectureView(L) {
   const cls = S.settings.schedule.find((c) => c.id === L.classId);
   const sec = (title, items, extra) => items.length ? `<div class="card"><h2>${title}</h2><ul class="lec">${items.map((t, i) => `<li>${esc(t)}${extra ? extra(t, i) : ''}</li>`).join('')}</ul></div>` : '';
   return `<div class="row wrap" style="gap:12px"><button class="iconbtn" aria-label="Back" data-a="lec-close">${I(IC.back)}</button><div><div class="sub">${new Date(L.date).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} · ${fmtDur(L.ms || 0)} · ${L.chunks.length} lines</div><h1 class="title">${esc(L.title)}</h1></div></div>
     <div class="row wrap" style="gap:8px"><span class="sub">Class:</span>${S.settings.schedule.map((c) => `<button class="chipbtn ${L.classId === c.id ? 'on' : ''}" data-a="lec-class" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chipbtn ${!L.classId ? 'on' : ''}" data-a="lec-class" data-id="">None</button></div>
+    ${playerHTML(L)}
+    ${txPanelHTML(L)}
     <div class="grid2">
       <div style="display:flex;flex-direction:column;gap:14px">
-        ${sec('Summary', L.sum.summary) || '<div class="card"><h2>Summary</h2><div class="small muted">Too short to summarize.</div></div>'}
+        ${sec('Summary', L.sum.summary) || `<div class="card"><h2>Summary</h2><div class="small muted">${L.needsTx ? 'Appears after the words are written out.' : 'Too short to summarize.'}</div></div>`}
         <div class="row wrap" style="gap:8px"><button class="btn sm" data-a="lec-note">Save summary to Notes</button>${L.sum.terms.length ? `<button class="btn purple sm" data-a="lec-cards">Make ${L.sum.terms.length} flashcards</button>` : ''}</div>
         ${sec('Important (⭐ + things like "on the test")', L.sum.important)}
       </div>
@@ -842,7 +937,7 @@ function lectureView(L) {
       </div>
     </div>
     <details class="card"><summary style="font-weight:700;cursor:pointer;min-height:36px">Full transcript</summary><div class="rectx" style="max-height:none">${L.chunks.map((c) => `<p class="${c.star ? 'star' : ''}">${c.star ? I(IC.starf, 16) + ' ' : ''}${esc(c.t)}</p>`).join('')}</div></details>
-    <div><button class="btn ghost sm" data-a="lec-del">Delete this recording</button></div>`;
+    <div class="row wrap" style="gap:10px">${L.audioId && window.Android ? `<button class="btn ghost sm" data-a="lec-delaudio">Delete the sound only (keep words) · ${(window.Android.audioSizeMb(L.audioId) || 0).toFixed(1)} MB</button>` : ''}<button class="btn ghost sm" data-a="lec-del">Delete this recording</button></div>`;
 }
 V.lectures = () => {
   const L = S.lectures.find((x) => x.id === lecSel);
@@ -1199,22 +1294,36 @@ document.addEventListener('click', (e) => {
     case 'alarms': openAlarms(); break;
     case 'rec-start': recStart(); break;
     case 'rec-pause': recPause(); break;
-    case 'rec-important': { if (!REC.chunks.length && !REC.partial) { toast('Nothing to mark yet'); break; } if (REC.partial) { REC.chunks.push({ t: REC.partial, star: true }); REC.partial = ''; } else if (REC.chunks.length) REC.chunks[REC.chunks.length - 1].star = true; toast('Marked important'); const b = document.getElementById('rectx'); if (b) b.innerHTML = recTranscriptHTML(); break; }
+    case 'rec-mode': REC.mode = el.dataset.v; render(); break;
+    case 'rec-important': { if (REC.mode === 'sound') { if (!REC.running) { toast('Start recording first'); break; } const m = recNow(); REC.stars.push(m); toast('Bookmarked ' + fmtDur(m)); const b = document.getElementById('recstars'); if (b) b.innerHTML = REC.stars.map((x) => `<span class="chip c-yellow">${I(IC.starf, 12)} ${fmtDur(x)}</span>`).join(''); break; }
+      if (!REC.chunks.length && !REC.partial) { toast('Nothing to mark yet'); break; } if (REC.partial) { REC.chunks.push({ t: REC.partial, star: true }); REC.partial = ''; } else if (REC.chunks.length) REC.chunks[REC.chunks.length - 1].star = true; toast('Marked important'); const b = document.getElementById('rectx'); if (b) b.innerHTML = recTranscriptHTML(); break; }
     case 'recstar': { const c = REC.chunks[+el.dataset.i]; if (c) { c.star = !c.star; const b = document.getElementById('rectx'); if (b) b.innerHTML = recTranscriptHTML(); } break; }
-    case 'rec-stop': if (!REC.chunks.length && !REC.partial) { toast('Nothing recorded yet'); break; } if (REC.running) recPause(); REC.saving = true; REC.pickClass = null; render(); break;
+    case 'rec-stop': if (REC.mode === 'sound' ? !recNow() : (!REC.chunks.length && !REC.partial)) { toast('Nothing recorded yet'); break; } if (REC.running) recPause(); if (REC.mode === 'sound' && window.Android) window.Android.audioStop(); REC.saving = true; REC.pickClass = null; render(); break;
     case 'rec-back': REC.saving = false; render(); break;
     case 'rec-pick': REC.pickClass = el.dataset.id; { const t = document.getElementById('rectitle'); const c = S.settings.schedule.find((x) => x.id === REC.pickClass); if (t) t.value = (c ? c.name : 'Class') + ' – ' + new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); } el.parentElement.querySelectorAll('.chipbtn').forEach((b) => b.classList.toggle('on', b === el)); break;
-    case 'rec-discard': if (confirmLite(el)) { Object.assign(REC, { chunks: [], partial: '', elapsed: 0, saving: false, classHint: '' }); location.hash = '#today'; } break;
+    case 'rec-discard': if (confirmLite(el)) { if (REC.audioId && window.Android) window.Android.audioDelete(REC.audioId); Object.assign(REC, { chunks: [], partial: '', elapsed: 0, saving: false, classHint: '', stars: [], audioId: null, mode: '' }); location.hash = '#today'; } break;
     case 'rec-save': {
       const L = { id: uid(), title: (document.getElementById('rectitle') || {}).value || 'Class', classId: REC.pickClass || '', date: Date.now(), ms: REC.elapsed, chunks: REC.chunks.slice() };
+      L.audioId = REC.audioId; L.stars = REC.stars.slice(); L.needsTx = REC.mode === 'sound';
       L.sum = summarize(L.chunks); S.lectures.push(L); addPoints(15); save();
-      Object.assign(REC, { chunks: [], partial: '', elapsed: 0, saving: false, classHint: '' });
-      lecSel = L.id; toast('Saved with a summary. +15 pts'); location.hash = '#lectures'; break;
+      Object.assign(REC, { chunks: [], partial: '', elapsed: 0, saving: false, classHint: '', stars: [], audioId: null, mode: '' });
+      lecSel = L.id; location.hash = '#lectures';
+      if (L.needsTx) setTimeout(() => txStart(L), 400); else toast('Saved with a summary. +15 pts');
+      break;
+    }
+    case 'tx-start': txStart(S.lectures.find((x) => x.id === lecSel)); break;
+    case 'tx-aloud': txAloud(S.lectures.find((x) => x.id === lecSel)); break;
+    case 'tx-stop': txFinish(true); break;
+    case 'p-play': { const L = S.lectures.find((x) => x.id === lecSel); if (!L || !L.audioId) break; const st = playState(); if (st.playing) window.Android.pausePlay(); else window.Android.play(L.audioId, st.pos && st.pos < st.dur - 500 ? -1 : 0); setTimeout(paintPlayer, 200); break; }
+    case 'p-jump': { const L = S.lectures.find((x) => x.id === lecSel); if (!L || !L.audioId) break; window.Android.play(L.audioId, Math.max(0, +el.dataset.ms - 5000)); setTimeout(paintPlayer, 200); break; }
+    case 'p-back': case 'p-fwd': { const L = S.lectures.find((x) => x.id === lecSel); const st = playState(); window.Android.play(L.audioId, Math.max(0, st.pos + (a === 'p-back' ? -15000 : 15000))); setTimeout(paintPlayer, 200); break; }
+    case 'lec-delaudio': if (confirmLite(el)) { const L = S.lectures.find((x) => x.id === lecSel); if (window.Android && L.audioId) window.Android.audioDelete(L.audioId); L.audioId = null; save(); toast('Sound deleted. Words kept.'); render(); } break;
+    case 'lec-noop': {
     }
     case 'lec-open': lecSel = el.dataset.id; if (location.hash !== '#lectures') location.hash = '#lectures'; else render(); break;
     case 'lec-close': lecSel = null; render(); break;
     case 'lec-class': { const L = S.lectures.find((x) => x.id === lecSel); L.classId = el.dataset.id; save(); render(); break; }
-    case 'lec-del': if (confirmLite(el)) { S.lectures = S.lectures.filter((x) => x.id !== lecSel); lecSel = null; save(); render(); } break;
+    case 'lec-del': if (confirmLite(el)) { const Ld = S.lectures.find((x) => x.id === lecSel); if (Ld && Ld.audioId && window.Android) window.Android.audioDelete(Ld.audioId); S.lectures = S.lectures.filter((x) => x.id !== lecSel); lecSel = null; save(); render(); } break;
     case 'lec-note': { const L = S.lectures.find((x) => x.id === lecSel); const n = { id: uid(), title: L.title, text: 'Summary:\n' + L.sum.summary.map((t) => '- ' + t).join('\n') + (L.sum.important.length ? '\n\nImportant:\n' + L.sum.important.map((t) => '- ' + t).join('\n') : '') + (L.sum.terms.length ? '\n\nTerms:\n' + L.sum.terms.map((t) => t.q + ' - ' + t.a).join('\n') : ''), updated: Date.now() }; S.notes.push(n); noteSel = n.id; save(); toast('Saved to Notes'); location.hash = '#notes'; break; }
     case 'lec-cards': { const L = S.lectures.find((x) => x.id === lecSel); const d = { id: uid(), name: L.title, cards: L.sum.terms.map((t) => ({ id: uid(), q: t.q, a: t.a, box: 1, right: 0, missed: 0 })), best: { match: 0, speed: 0 } }; S.decks.push(d); lastDeck = d.id; save(); toast(d.cards.length + ' flashcards made'); learnState.deck = d.id; location.hash = '#learn'; break; }
     case 'lec-hw': { const L = S.lectures.find((x) => x.id === lecSel); const c = S.settings.schedule.find((x) => x.id === L.classId); openAddHW(c ? c.name : ''); const i = document.querySelector('.overlay [data-qa-text]'); if (i) { i.value = L.sum.homework[+el.dataset.i].slice(0, 120); qaParse(i); } break; }

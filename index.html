@@ -20,7 +20,7 @@ button{cursor:pointer}
 h1,h2,h3{margin:0}
 .app{display:flex;min-height:100vh}
 nav.side{width:112px;flex-shrink:0;background:var(--navy);color:#fff;display:flex;flex-direction:column;gap:4px;padding:16px 8px;position:sticky;top:0;height:100vh;overflow-y:auto}
-nav.side a{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:14px;color:#CBD5E1;text-decoration:none;font-size:13px;font-weight:600;text-align:center;min-height:64px;justify-content:center}
+nav.side a{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px;border-radius:14px;color:#CBD5E1;text-decoration:none;font-size:12px;font-weight:600;text-align:center;min-height:56px;justify-content:center;flex-shrink:0}
 nav.side a.on{background:#1E3A8A;color:#fff}
 nav.side svg{width:26px;height:26px}
 main{flex:1;min-width:0;padding:24px 24px 110px;display:flex;flex-direction:column;gap:18px;max-width:1400px}
@@ -254,6 +254,9 @@ body.fit .bigbtn,.bigbtn{align-self:stretch;min-height:62px;font-size:21px;font-
 .rectx p.star{background:#FEF3C7;color:#78350F;font-weight:600}
 .rectx p.partial{color:var(--muted);font-style:italic}
 ul.lec{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:16px;line-height:1.45}
+.micbig{width:130px;height:130px;border-radius:999px;background:#F1F5F9;color:#475569;display:flex;align-items:center;justify-content:center}
+.micbig.on{background:#FEE2E2;color:#DC2626;animation:pulse 1.2s infinite}
+.plbar{height:12px;background:#E2E8F0;border-radius:999px;overflow:hidden}.plbar>i{display:block;height:100%;width:0;background:var(--accent)}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:14px 22px;border-radius:14px;font-weight:600;z-index:60}
 /* Today screen: fit everything on one tablet screen, no page scrolling */
 @media (min-width:761px){

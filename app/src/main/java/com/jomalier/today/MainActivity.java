@@ -15,6 +15,17 @@ import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.WindowManager;
+import android.media.AudioFormat;
+import android.media.MediaCodec;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.ByteBuffer;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -39,6 +50,13 @@ public class MainActivity extends Activity {
     private SpeechRecognizer recognizer;
     private boolean transcribing = false;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private MediaRecorder recorder;
+    private String recId;
+    private boolean recPaused = false;
+    private MediaPlayer player;
+    private SpeechRecognizer fileRecognizer;
+    private Runnable afterMicGranted;
+    private String player_id = "";
     private static final String HOME = "https://appassets.androidplatform.net/assets/www/index.html#today";
     private WebView web;
 
@@ -204,8 +222,161 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode != REQ_MIC) return;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) beginTranscribe();
-        else tx("error", "The app needs the microphone to write down the class. Tap Record again and choose Allow.");
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            if (afterMicGranted != null) { Runnable r = afterMicGranted; afterMicGranted = null; r.run(); } else beginTranscribe();
+        } else tx("error", "The app needs the microphone to record the class. Tap Record again and choose Allow.");
+    }
+
+    private File recDir() { File d = new File(getFilesDir(), "rec"); if (!d.exists()) d.mkdirs(); return d; }
+    private File audioFile(String id) { return new File(recDir(), id.replaceAll("[^A-Za-z0-9_-]", "") + ".m4a"); }
+
+    private void beginAudio(String id) {
+        try {
+            recId = id;
+            recorder = new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioSamplingRate(16000);
+            recorder.setAudioChannels(1);
+            recorder.setAudioEncodingBitRate(32000);
+            recorder.setOutputFile(audioFile(id).getAbsolutePath());
+            recorder.prepare();
+            recorder.start();
+            recPaused = false;
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            tx("astate", "recording");
+        } catch (Exception e) {
+            recorder = null;
+            tx("aerror", "Could not start recording: " + e.getMessage());
+        }
+    }
+
+    /** Turns the recording into raw 16-bit sound the speech engine can read. Returns the sample rate, or 0. */
+    private int decodeToPcm(File in, File out) {
+        MediaExtractor ex = new MediaExtractor();
+        MediaCodec dec = null;
+        int rate = 0;
+        try (FileOutputStream fos = new FileOutputStream(out)) {
+            ex.setDataSource(in.getAbsolutePath());
+            int track = -1;
+            for (int t = 0; t < ex.getTrackCount(); t++) {
+                String mime = ex.getTrackFormat(t).getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/")) { track = t; break; }
+            }
+            if (track < 0) return 0;
+            ex.selectTrack(track);
+            MediaFormat fmt = ex.getTrackFormat(track);
+            rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+            dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME));
+            dec.configure(fmt, null, null, 0);
+            dec.start();
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            boolean inDone = false;
+            while (true) {
+                if (!inDone) {
+                    int ii = dec.dequeueInputBuffer(10000);
+                    if (ii >= 0) {
+                        ByteBuffer ib = dec.getInputBuffer(ii);
+                        int n = ex.readSampleData(ib, 0);
+                        if (n < 0) { dec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true; }
+                        else { dec.queueInputBuffer(ii, 0, n, ex.getSampleTime(), 0); ex.advance(); }
+                    }
+                }
+                int oi = dec.dequeueOutputBuffer(info, 10000);
+                if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    MediaFormat of = dec.getOutputFormat();
+                    if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) rate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                } else if (oi >= 0) {
+                    ByteBuffer ob = dec.getOutputBuffer(oi);
+                    if (ob != null && info.size > 0) {
+                        byte[] chunk = new byte[info.size];
+                        ob.position(info.offset);
+                        ob.get(chunk);
+                        fos.write(chunk);
+                    }
+                    dec.releaseOutputBuffer(oi, false);
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
+                }
+            }
+        } catch (Exception e) {
+            rate = 0;
+        } finally {
+            try { if (dec != null) { dec.stop(); dec.release(); } } catch (Exception ignored) { }
+            ex.release();
+        }
+        return rate;
+    }
+
+    private void transcribeFileNow(String id) {
+        if (Build.VERSION.SDK_INT < 33 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) { tx("ferror", "unsupported"); return; }
+        File in = audioFile(id);
+        if (!in.exists()) { tx("ferror", "The sound file is missing."); return; }
+        tx("fstate", "preparing");
+        new Thread(() -> {
+            File pcm = new File(getCacheDir(), "tx.pcm");
+            int rate = decodeToPcm(in, pcm);
+            if (rate <= 0) { tx("ferror", "Could not read the sound file."); return; }
+            final int sampleRate = rate;
+            main.post(() -> startFileRecognition(pcm, sampleRate));
+        }).start();
+    }
+
+    private void startFileRecognition(File pcm, int rate) {
+        try {
+            if (fileRecognizer != null) { try { fileRecognizer.destroy(); } catch (Exception ignored) { } }
+            fileRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+            final ParcelFileDescriptor pfd = ParcelFileDescriptor.open(pcm, ParcelFileDescriptor.MODE_READ_ONLY);
+            final Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pfd);
+            i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
+            i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+            i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, rate);
+            i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE);
+            fileRecognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle b) { tx("fstate", "writing"); }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float v) { }
+                @Override public void onBufferReceived(byte[] b) { }
+                @Override public void onEndOfSpeech() { }
+                @Override public void onEvent(int t, Bundle b) { }
+                @Override public void onPartialResults(Bundle b) { }
+                @Override public void onSegmentResults(Bundle b) {
+                    ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (r != null && !r.isEmpty() && r.get(0).trim().length() > 0) tx("fseg", r.get(0));
+                }
+                @Override public void onEndOfSegmentedSession() { closeQuietly(pfd); tx("fdone", ""); }
+                @Override public void onResults(Bundle b) {
+                    ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (r != null && !r.isEmpty() && r.get(0).trim().length() > 0) tx("fseg", r.get(0));
+                    closeQuietly(pfd); tx("fdone", "");
+                }
+                @Override public void onError(int e) {
+                    closeQuietly(pfd);
+                    if (e == 12 || e == 13) {
+                        try { fileRecognizer.triggerModelDownload(i); } catch (Exception ignored) { }
+                        tx("ferror", "download");
+                    } else if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        tx("fdone", "");
+                    } else tx("ferror", "unsupported");
+                }
+            });
+            fileRecognizer.startListening(i);
+        } catch (Exception e) {
+            tx("ferror", "unsupported");
+        }
+    }
+
+    private void closeQuietly(ParcelFileDescriptor p) { try { p.close(); } catch (Exception ignored) { } }
+
+    private void needMic(Runnable r) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            afterMicGranted = r;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+        } else r.run();
     }
 
     @Override
@@ -271,6 +442,67 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void stopTranscribe() { runOnUiThread(MainActivity.this::endTranscribe); }
+
+        @JavascriptInterface
+        public boolean canRecordAudio() { return true; }
+
+        @JavascriptInterface
+        public boolean canTranscribeFile() { return Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(MainActivity.this); }
+
+        @JavascriptInterface
+        public void audioStart(String id) { runOnUiThread(() -> needMic(() -> beginAudio(id))); }
+
+        @JavascriptInterface
+        public void audioPause() { runOnUiThread(() -> { try { if (recorder != null && !recPaused) { recorder.pause(); recPaused = true; tx("astate", "paused"); } } catch (Exception ignored) { } }); }
+
+        @JavascriptInterface
+        public void audioResume() { runOnUiThread(() -> { try { if (recorder != null && recPaused) { recorder.resume(); recPaused = false; tx("astate", "recording"); } } catch (Exception ignored) { } }); }
+
+        @JavascriptInterface
+        public void audioStop() {
+            runOnUiThread(() -> {
+                try { if (recorder != null) { recorder.stop(); recorder.release(); } } catch (Exception ignored) { }
+                recorder = null;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                tx("astate", "stopped");
+            });
+        }
+
+        @JavascriptInterface
+        public double audioSizeMb(String id) { File f = audioFile(id); return f.exists() ? f.length() / 1048576.0 : 0; }
+
+        @JavascriptInterface
+        public void audioDelete(String id) { File f = audioFile(id); if (f.exists()) f.delete(); }
+
+        @JavascriptInterface
+        public void play(String id, double fromMs) {
+            runOnUiThread(() -> {
+                try {
+                    if (player == null || !id.equals(player_id)) {
+                        if (player != null) player.release();
+                        player = new MediaPlayer();
+                        player.setDataSource(audioFile(id).getAbsolutePath());
+                        player.prepare();
+                        player_id = id;
+                        player.setOnCompletionListener(mp -> tx("pdone", ""));
+                    }
+                    if (fromMs >= 0) player.seekTo((int) fromMs);
+                    player.start();
+                } catch (Exception e) { tx("perror", "Can't play this recording."); }
+            });
+        }
+
+        @JavascriptInterface
+        public void pausePlay() { runOnUiThread(() -> { try { if (player != null && player.isPlaying()) player.pause(); } catch (Exception ignored) { } }); }
+
+        @JavascriptInterface
+        public String playState() {
+            try { if (player == null) return "0,0,0"; return player.getCurrentPosition() + "," + player.getDuration() + "," + (player.isPlaying() ? 1 : 0); }
+            catch (Exception e) { return "0,0,0"; }
+        }
+
+        @JavascriptInterface
+        public void transcribeFile(String id) { runOnUiThread(() -> transcribeFileNow(id)); }
 
         @JavascriptInterface
         public boolean isApp() { return true; }
