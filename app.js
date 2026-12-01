@@ -604,7 +604,8 @@ V.settings = () => {
         <label class="f" style="flex:1">Sprint (min)<input type="number" min="5" max="60" data-set="sprintMin" value="${s.sprintMin}"></label>
         <label class="f" style="flex:1">Break (min)<input type="number" min="1" max="30" data-set="breakMin" value="${s.breakMin}"></label>
         <label class="f" style="flex:1">Sprints to unlock free time<input type="number" min="1" max="12" data-set="sprintGoal" value="${s.sprintGoal}"></label></div>
-      <div class="focusmsg small" style="padding:12px 16px"><span><b style="font-size:15px">Alarms that ring when the app is closed:</b> set the same times in the tablet's <b>Clock</b> app and name them "Wake up: breakfast, then bag check" and "Study time: phone down, timer on". When the app is open, it also chimes and shows a message at these times.</span></div>
+      ${window.Android ? '<button class="btn green" data-a="setalarms">Put these alarms in the Clock app</button><div class="small muted">Creates "Wake up" (Mon–Fri) and "Study time" (Mon–Thu) alarms that ring even when this app is closed. Change a time above? Tap again, then delete the old alarm in Clock.</div>' : ''}
+      <div class="focusmsg small" style="padding:12px 16px;${window.Android ? 'display:none' : ''}"><span><b style="font-size:15px">Alarms that ring when the app is closed:</b> set the same times in the tablet's <b>Clock</b> app and name them "Wake up: breakfast, then bag check" and "Study time: phone down, timer on". When the app is open, it also chimes and shows a message at these times.</span></div>
     </div>
     <div class="card"><h2>School schedule (Mon–Fri)</h2>
       <div class="list">${s.schedule.map((p, i) => `<div class="row" style="gap:8px"><input type="time" style="width:140px" data-sched="${i}" data-f="time" value="${p.time}"><input type="text" data-sched="${i}" data-f="name" value="${esc(p.name)}"><button class="iconbtn" aria-label="Remove" data-a="delsched" data-i="${i}">${I(IC.x, 18)}</button></div>`).join('')}</div>
@@ -705,9 +706,14 @@ document.addEventListener('click', (e) => {
     case 'qa-pick': { QA[el.dataset.g] = el.dataset.v; QA.manual[el.dataset.g] = true; qaPaint(el.closest('form')); break; }
     case 'pickdeck': { lastDeck = el.dataset.id; el.closest('form').querySelectorAll('[data-a=pickdeck]').forEach((b) => b.classList.toggle('on', b === el)); const nd = el.closest('form').querySelector('[name=newdeck]'); if (nd) nd.value = ''; break; }
     case 'mic': {
+      const target = (el.closest('form') || document).querySelector(el.dataset.target); if (!target) break;
+      if (window.Android && window.Android.listen) {
+        el.classList.add('rec');
+        window.__speech = (txt) => { el.classList.remove('rec'); if (!txt) return; target.value = (target.value ? target.value.trim() + ' ' : '') + txt; target.dispatchEvent(new Event('input', { bubbles: true })); target.focus(); };
+        window.Android.listen(); break;
+      }
       const R = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!R) { toast('Tap the mic on the keyboard instead'); break; }
-      const target = (el.closest('form') || document).querySelector(el.dataset.target); if (!target) break;
       const rec = new R(); rec.lang = navigator.language || 'en-US'; rec.interimResults = false; rec.maxAlternatives = 1;
       el.classList.add('rec');
       rec.onresult = (ev) => { const txt = ev.results[0][0].transcript; target.value = (target.value ? target.value.trim() + ' ' : '') + txt; target.dispatchEvent(new Event('input', { bubbles: true })); target.focus(); };
@@ -761,6 +767,12 @@ document.addEventListener('click', (e) => {
       let next; do { next = deck.cards[Math.floor(Math.random() * deck.cards.length)]; } while (deck.cards.length > 1 && next.id === G.q.id);
       G.q = makeQ(deck, next); render(); const t2 = document.getElementById('gtime'); if (t2) t2.textContent = Math.max(0, Math.ceil((G.endAt - Date.now()) / 1000)) + 's';
       break;
+    }
+    case 'setalarms': {
+      const [wh, wm] = S.settings.wake.split(':').map(Number), [sh, sm] = S.settings.study.split(':').map(Number);
+      const ok1 = window.Android.setAlarm(wh, wm, 'Wake up: breakfast, then bag check', '2,3,4,5,6');
+      const ok2 = window.Android.setAlarm(sh, sm, 'Study time: phone down, timer on', '2,3,4,5');
+      toast(ok1 && ok2 ? 'Alarms added to the Clock app' : 'Couldn\'t open the Clock app'); break;
     }
     case 'addsched': S.settings.schedule.push({ time: '15:00', name: 'New period' }); save(); render(); break;
     case 'delsched': S.settings.schedule.splice(+el.dataset.i, 1); save(); render(); break;
@@ -843,4 +855,4 @@ go();
 setInterval(() => { checkAlarms(); if (route === 'today' && !document.querySelector('.overlay') && !T.running) { const b = document.querySelector('.nowbar'); if (b) render(); } }, 30000);
 checkAlarms();
 Sync.start();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.Android) navigator.serviceWorker.register('sw.js').catch(() => {});
