@@ -516,8 +516,16 @@ V.today = () => {
     now = `<div class="lbl">MORNING DONE</div><div class="dn-title">All set for school!</div><div class="dn-step">${firstCls ? esc(firstCls.name) + ' starts at ' + m2t(toMin(firstCls.time)) + '.' : 'Have a great day.'} You earned +20 pts.</div><div class="dn-bar"><i style="width:100%"></i></div>`;
   } else if (nn.now) {
     const pct = Math.min(100, Math.round((nowMin() - nn.start) / (nn.end - nn.start) * 100));
-    now = `<div class="lbl">RIGHT NOW</div><div class="dn-title">${esc(nn.now.name)}</div><div class="dn-step">Class until ${m2t(nn.end)}. Phone away, pay attention.</div><div class="dn-bar"><i style="width:${pct}%"></i></div>
-    <div class="row" style="gap:12px"><a class="btn white" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:#DC2626" href="#record" data-cls-hint="${nn.now.id || ''}">${I(IC.rec, 20)} Record this class</a></div>`;
+    const c = nn.now, sub = [c.room ? 'Room ' + c.room : '', c.teacher || ''].filter(Boolean).join(' · ');
+    const dueN = S.tasks.filter((x) => x.subject.toLowerCase() === c.name.toLowerCase()).length;
+    const filesN = S.attachments.filter((a) => a.classId === c.id).length;
+    now = `<div class="row" style="gap:12px"><span class="lbl">RIGHT NOW</span>${sub ? `<span class="small" style="color:#CBD5E1;font-weight:600">${esc(sub)}</span>` : ''}</div>
+    <button class="dn-open" data-a="open-class" data-id="${c.id}"><span class="dn-title">${esc(c.name)}</span><span class="opentag">Open class ${I('<path d="M9 6l6 6-6 6"/>', 16)}</span></button>
+    <div class="dn-step">Class until ${m2t(nn.end)}. Phone away, pay attention.</div><div class="dn-bar"><i style="width:${pct}%"></i></div>
+    <div class="row wrap" style="gap:10px"><a class="btn white" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:#DC2626" href="#record" data-cls-hint="${c.id || ''}">${I(IC.rec, 20)} Record this class</a>
+      <button class="btn dnsmall" data-a="cls-hw" data-id="${c.id}" data-name="${esc(c.name)}">${I(IC.plus, 18)} Homework</button>
+      <button class="btn dnsmall" data-a="hw-class" data-name="${esc(c.name)}">${I(IC.hw, 18)} Homework${dueN ? `<span class="dnbadge" style="background:#F97316;color:#fff">${dueN} due</span>` : ''}</button>
+      <button class="btn dnsmall" data-a="att-all" data-cls="${c.id}">${I(IC.clip, 18)} Files${filesN ? `<span class="dnbadge">${filesN}</span>` : ''}</button></div>`;
   } else if (t) {
     const idx = t.steps.findIndex((x) => !x.done);
     if (idx === -1) {
@@ -731,7 +739,7 @@ V.classes = () => {
       <label class="f">Teacher<input type="text" data-cls="${c.id}" data-f="teacher" value="${esc(c.teacher || '')}" placeholder="e.g. Ms. Rivera"></label>
       <div class="row" style="gap:10px"><label class="f" style="flex:1.3">Teacher email<input type="email" data-cls="${c.id}" data-f="email" value="${esc(c.email || '')}" placeholder="name@school.org" inputmode="email"></label><label class="f" style="flex:1">Phone<input type="tel" data-cls="${c.id}" data-f="phone" value="${esc(c.phone || '')}" inputmode="tel"></label></div>
       <div class="row wrap" style="gap:8px">
-        <button class="btn sm" data-a="cls-hw" data-name="${esc(c.name)}">${I(IC.plus, 18)} Homework</button>
+        <button class="btn sm" data-a="cls-hw" data-id="${c.id}" data-name="${esc(c.name)}">${I(IC.plus, 18)} Homework</button>
         ${c.email ? `<a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none" href="mailto:${esc(c.email)}">${I(IC.mail, 18)} Email teacher</a>` : ''}
         ${c.phone ? `<a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none" href="tel:${esc(c.phone)}">${I(IC.phone, 18)} Call</a>` : ''}
         <a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:#DC2626" href="#record" data-cls-hint="${c.id}">${I(IC.rec, 18)} Record</a>
@@ -1012,9 +1020,11 @@ V.lectures = () => {
     <div class="card"><div class="list">${S.lectures.length ? S.lectures.slice().sort((a, b) => b.date - a.date).map((x) => `<button class="item check" data-a="lec-open" data-id="${x.id}"><span class="n">${esc(x.title)}<br><span class="small muted" style="font-weight:500">${esc(byClass(x.classId))} · ${new Date(x.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${fmtDur(x.ms || 0)}</span></span><span class="chip c-blue">${x.sum.important.length} important</span></button>`).join('') : '<div class="empty">No recordings yet. Tap Record class.</div>'}</div></div>`;
 };
 
+let HWF = '', CLSF = '';
 V.homework = () => {
-  const tasks = [...S.tasks].sort((a, b) => a.due.localeCompare(b.due));
+  const tasks = [...S.tasks].filter((t) => !HWF || t.subject.toLowerCase() === HWF.toLowerCase()).sort((a, b) => a.due.localeCompare(b.due));
   return `${header('Homework inbox', 'Add it the moment it\'s assigned')}
+  ${HWF ? `<div class="row" style="gap:10px"><span class="chipbtn on" style="display:inline-flex;align-items:center">Showing: ${esc(HWF)}</span><button class="btn ghost sm" data-a="hw-all">Show all homework</button></div>` : ''}
   <div class="grid2">
     <div class="card"><h2>Quick add</h2>${quickAddHTML()}
       <div class="small muted">It gets split into small steps automatically. You can edit them.</div>
@@ -1323,12 +1333,15 @@ function render() {
   document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame || ['today', 'learn', 'record', 'lectures'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
   if (route === 'today') { paintTimer(); tickClock(); }
   const qf = document.querySelector('#main [data-form=qa]'); if (qf) qaPaint(qf);
+  if (route === 'classes' && CLSF) { const cc = document.querySelector(`.clscard[data-cid="${CLSF}"]`); if (cc) { cc.classList.add('focus'); setTimeout(() => cc.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30); } }
 }
 function go() {
   const r = (location.hash || '#today').slice(1);
   route = V[r] ? r : 'today'; closeOverlay();
   if (route !== 'learn') { clearInterval(G.h); learnState.mode = null; learnState.deck = null; }
   if (route !== 'lectures') lecSel = null;
+  if (route !== 'homework') HWF = '';
+  if (route !== 'classes') CLSF = '';
   render(); window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', go);
@@ -1357,6 +1370,9 @@ document.addEventListener('click', (e) => {
     }
     case 'go-notes': location.hash = '#notes'; break;
     case 'alarms': openAlarms(); break;
+    case 'open-class': CLSF = el.dataset.id; if (location.hash !== '#classes') location.hash = '#classes'; else render(); break;
+    case 'hw-class': HWF = el.dataset.name; if (location.hash !== '#homework') location.hash = '#homework'; else render(); break;
+    case 'hw-all': HWF = ''; render(); break;
     case 'att-pick': ATT.classId = el.dataset.cls || ''; window.Android.pickAttachment(); break;
     case 'att-photo': ATT.classId = el.dataset.cls || ''; window.Android.takePhoto(); break;
     case 'att-filter': ATT.filter = el.dataset.v; render(); break;
@@ -1408,7 +1424,7 @@ document.addEventListener('click', (e) => {
       setTimeout(() => { const i = document.querySelector(`[data-cls="${c.id}"][data-f=name]`); if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); i.select(); } }, 50); break; }
     case 'cls-day': { const c = S.settings.schedule.find((x) => x.id === el.dataset.id); const d = +el.dataset.d; const cur = classDays(c).slice(); c.days = cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].sort(); if (!c.days.length) c.days = [d]; save(); const on = c.days.includes(d); el.classList.toggle('on', on); el.setAttribute('aria-pressed', on); break; }
     case 'cls-del': if (confirmLite(el)) { S.settings.schedule = S.settings.schedule.filter((x) => x.id !== el.dataset.id); save(); render(); } break;
-    case 'cls-hw': openAddHW(el.dataset.name); break;
+    case 'cls-hw': { const cc = el.dataset.id && S.settings.schedule.find((x) => x.id === el.dataset.id); openAddHW(cc ? cc.name : el.dataset.name); break; }
     case 'clockstyle': S.settings.clockStyle = el.dataset.v; save(); render(); break;
     case 'deck-new': showOverlay(`<h2 class="title">New set of flashcards</h2><form data-form="newdeck" style="display:flex;flex-direction:column;gap:12px"><label class="f">Name<span class="row" style="gap:8px"><input type="text" name="name" placeholder="e.g. Spanish ch. 3" required style="font-size:18px">${mic('[name=name]')}</span></label><div class="row" style="gap:10px"><button class="btn purple" type="submit">Create</button><button type="button" class="btn ghost" data-a="ovl-close">Cancel</button></div></form>`); setTimeout(() => { const i = document.querySelector('.overlay [name=name]'); if (i) i.focus(); }, 50); break;
     case 'note-new': { const n = { id: uid(), title: '', text: '', updated: Date.now() }; S.notes.push(n); noteSel = n.id; save(); render(); setTimeout(() => { const i = document.querySelector('[data-form=note] [name=title]'); if (i) i.focus(); }, 50); break; }
