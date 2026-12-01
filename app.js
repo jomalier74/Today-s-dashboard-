@@ -395,7 +395,7 @@ function checkAlarms() {
 // ---------- views ----------
 let route = 'today';
 const learnState = { deck: null, mode: null };
-const NAV = [['today', 'Home', IC.home], ['calendar', 'Calendar', IC.today], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['learn', 'Flashcards', IC.learn], ['notes', 'Notes', IC.note], ['lectures', 'Recordings', IC.rec], ['files', 'Files', IC.clip], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
+const NAV = [['today', 'Home', IC.home], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['notes', 'Notes', IC.note], ['files', 'Files', IC.clip], ['learn', 'Flashcards', IC.learn], ['lectures', 'Recordings', IC.rec], ['calendar', 'Calendar', IC.today], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
 
 function header(title, sub) {
   return `<div class="row between wrap"><div><div class="sub">${sub || new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">${title}</h1></div>
@@ -1322,7 +1322,7 @@ const Sync = {
 // ---------- render ----------
 function render() {
   const nav = document.getElementById('nav');
-  const MAIN = ['today', 'calendar', 'homework', 'learn'];
+  const MAIN = ['today', 'classes', 'homework', 'notes'];
   const extraOn = !MAIN.includes(route);
   nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${route === k ? 'on' : ''} ${MAIN.includes(k) ? '' : 'extra'}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('')
     + `<button class="more ${extraOn ? 'on' : ''}" data-a="navmore" aria-label="More pages">${I('<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>', 26)}<span>More</span></button>`;
@@ -1345,6 +1345,23 @@ function go() {
   render(); window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', go);
+// ---------- swipe between pages ----------
+let swX = 0, swY = 0, swT = 0, swOk = false;
+document.addEventListener('touchstart', (e) => {
+  const t = e.touches[0]; swX = t.clientX; swY = t.clientY; swT = Date.now();
+  const el = e.target;
+  swOk = e.touches.length === 1 && !document.querySelector('.overlay') && !(route === 'learn' && learnState.mode) && !el.closest('input,textarea,select,.tiles,.calgrid,.cardgrid,.attgrid,.rectx,.noswipe,nav') && !(el.closest('[style*="overflow-x"]'));
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (!swOk) return; swOk = false;
+  const t = e.changedTouches[0], dx = t.clientX - swX, dy = t.clientY - swY;
+  if (Date.now() - swT > 700 || Math.abs(dx) < 80 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
+  const order = NAV.map((n) => n[0]); const i = order.indexOf(route); if (i < 0) return;
+  const j = dx < 0 ? i + 1 : i - 1; if (j < 0 || j >= order.length) return;
+  const m = document.getElementById('main');
+  m.classList.remove('slide-l', 'slide-r'); void m.offsetWidth; m.classList.add(dx < 0 ? 'slide-l' : 'slide-r');
+  location.hash = '#' + order[j];
+}, { passive: true });
 let rotT; window.addEventListener('resize', () => { clearTimeout(rotT); rotT = setTimeout(() => { if (!document.querySelector('.overlay') && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) render(); }, 250); });
 
 // ---------- events ----------
@@ -1417,7 +1434,7 @@ document.addEventListener('click', (e) => {
     case 'lec-note': { const L = S.lectures.find((x) => x.id === lecSel); const n = { id: uid(), title: L.title, text: 'Summary:\n' + L.sum.summary.map((t) => '- ' + t).join('\n') + (L.sum.important.length ? '\n\nImportant:\n' + L.sum.important.map((t) => '- ' + t).join('\n') : '') + (L.sum.terms.length ? '\n\nTerms:\n' + L.sum.terms.map((t) => t.q + ' - ' + t.a).join('\n') : ''), updated: Date.now() }; S.notes.push(n); noteSel = n.id; save(); toast('Saved to Notes'); location.hash = '#notes'; break; }
     case 'lec-cards': { const L = S.lectures.find((x) => x.id === lecSel); const d = { id: uid(), name: L.title, cards: L.sum.terms.map((t) => ({ id: uid(), q: t.q, a: t.a, box: 1, right: 0, missed: 0 })), best: { match: 0, speed: 0 } }; S.decks.push(d); lastDeck = d.id; save(); toast(d.cards.length + ' flashcards made'); learnState.deck = d.id; location.hash = '#learn'; break; }
     case 'lec-hw': { const L = S.lectures.find((x) => x.id === lecSel); const c = S.settings.schedule.find((x) => x.id === L.classId); openAddHW(c ? c.name : ''); const i = document.querySelector('.overlay [data-qa-text]'); if (i) { i.value = L.sum.homework[+el.dataset.i].slice(0, 120); qaParse(i); } break; }
-    case 'navmore': { const MAIN = ['today', 'calendar', 'homework', 'learn'];
+    case 'navmore': { const MAIN = ['today', 'classes', 'homework', 'notes'];
       showOverlay(`<div class="row between"><h2 class="title">More</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
         <div class="moregrid">${NAV.filter(([k]) => !MAIN.includes(k)).map(([k, n, ic]) => `<a href="#${k}" class="moretile ${route === k ? 'on' : ''}" data-a="ovl-close">${I(ic, 30)}<span>${n}</span></a>`).join('')}</div>`); break; }
     case 'cls-add': { const c = { id: uid(), name: 'New class', time: '08:00', end: '', days: [1, 2, 3, 4, 5] }; S.settings.schedule.push(c); save(); render();

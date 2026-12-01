@@ -268,6 +268,9 @@ ul.lec{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;fon
 .btn.dnsmall{display:inline-flex;align-items:center;gap:6px;background:#1E3A8A;border:2px solid #3B5BA9;color:#fff;font-size:15px;padding:0 14px}
 .dnbadge{background:#334E8C;color:#BFDBFE;border-radius:999px;padding:2px 9px;font-size:13px;font-weight:800}
 .clscard.focus{outline:3px solid var(--accent);outline-offset:2px}
+.slide-l{animation:slidel .22s ease-out}.slide-r{animation:slider .22s ease-out}
+@keyframes slidel{from{transform:translateX(40px);opacity:.4}to{transform:none;opacity:1}}
+@keyframes slider{from{transform:translateX(-40px);opacity:.4}to{transform:none;opacity:1}}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:14px 22px;border-radius:14px;font-weight:600;z-index:60}
 /* Today screen: fit everything on one tablet screen, no page scrolling */
 @media (min-width:761px){
