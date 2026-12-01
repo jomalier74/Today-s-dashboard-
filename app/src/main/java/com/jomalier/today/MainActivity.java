@@ -9,6 +9,8 @@ import android.provider.AlarmClock;
 import android.provider.CalendarContract;
 import android.speech.RecognizerIntent;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -24,6 +26,8 @@ import java.util.Locale;
 /** Hosts the Today web app from the APK's assets, with native alarms and voice input. */
 public class MainActivity extends Activity {
     private static final int REQ_SPEECH = 41;
+    private static final int REQ_FILE = 42;
+    private ValueCallback<Uri[]> fileCb;
     private static final String HOME = "https://appassets.androidplatform.net/assets/www/index.html#today";
     private WebView web;
 
@@ -59,6 +63,21 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        // File picker for importing flashcards (.csv / .txt)
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (fileCb != null) fileCb.onReceiveValue(null);
+                fileCb = cb;
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/csv", "text/plain", "text/comma-separated-values", "text/tab-separated-values", "application/vnd.ms-excel", "application/octet-stream"});
+                try { startActivityForResult(Intent.createChooser(i, "Choose flashcards file"), REQ_FILE); }
+                catch (Exception e) { fileCb = null; return false; }
+                return true;
+            }
+        });
         web.addJavascriptInterface(new Bridge(), "Android");
         setContentView(web);
 
@@ -81,6 +100,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FILE) {
+            if (fileCb != null) {
+                Uri u = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
+                fileCb.onReceiveValue(u != null ? new Uri[]{u} : null);
+                fileCb = null;
+            }
+            return;
+        }
         if (requestCode != REQ_SPEECH) return;
         String text = "";
         if (resultCode == RESULT_OK && data != null) {

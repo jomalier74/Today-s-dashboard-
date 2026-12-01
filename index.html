@@ -122,6 +122,48 @@ label.f{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14p
  body.fit .calday{min-height:0}
 }
 @media (max-width:760px){.calwrap{grid-template-columns:1fr}.calitem{display:none}.calgrid{min-height:300px}}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.tb-date{font-size:18px;font-weight:700}
+.minibar{display:inline-block;width:80px;height:8px;background:#E2E8F0;border-radius:999px;overflow:hidden}.minibar>i{display:block;height:100%;background:var(--green)}
+.homegrid{display:grid;grid-template-columns:minmax(300px,360px) minmax(0,1fr);gap:16px;align-items:stretch}
+.timercard{align-items:center;justify-content:center;gap:14px;padding:20px}
+body .timercard .ringwrap,body.fit .timercard .ringwrap{width:min(300px,42vh);height:min(300px,42vh)}
+body.fit .timercard .ringwrap svg,.timercard .ringwrap svg{width:100%;height:100%}
+body.fit .timercard .clock,.timercard .clock{font-size:clamp(40px,9vh,72px)}
+.lbl{font-size:13px;font-weight:800;letter-spacing:.1em}
+.sdot{width:14px;height:14px;border-radius:999px;background:#E2E8F0;display:block}.sdot.done{background:var(--green)}.sdot.cur{background:var(--accent)}
+body.fit .bigbtn,.bigbtn{align-self:stretch;min-height:62px;font-size:21px;font-weight:800}
+.soundsel{flex:1.2;display:flex;align-items:center;gap:6px;border:2px solid #CBD5E1;border-radius:14px;padding:0 10px;background:#fff}
+.soundsel select{border:0;min-height:44px;padding:0;background:transparent;font-weight:600;flex:1;min-width:0;width:100%}
+.btn.park{align-self:stretch;background:var(--amber-bg);color:var(--amber)}
+.rightcol{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
+.donow{background:var(--navy);color:#fff;border-radius:22px;padding:20px 24px;display:flex;flex-direction:column;gap:8px}
+.donow .lbl{color:#93C5FD}
+.dn-title{font-size:clamp(26px,5vh,40px);font-weight:800;line-height:1.1}
+.dn-step{font-size:clamp(17px,3vh,22px);font-weight:600;color:#E2E8F0}
+.dn-bar{height:12px;background:#1E3A8A;border-radius:999px;overflow:hidden;margin:2px 0}.dn-bar>i{display:block;height:100%;background:#60A5FA;border-radius:999px}
+.btn.white{background:#fff;color:var(--navy);font-weight:800}
+.btn.ghostw{background:transparent;color:#fff;border:2px solid #475569;display:inline-flex;align-items:center;text-decoration:none}
+.btn.purple{background:#7C3AED}
+.nextline{background:#fff;border-radius:16px;padding:10px 18px;display:flex;align-items:center;gap:12px;font-weight:600;flex-wrap:wrap}
+.tb-tools{font-size:18px;font-weight:800}
+.tools{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:12px}
+.tool{border:0;border-radius:20px;padding:16px;color:#fff;text-align:left;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:4px;text-decoration:none;min-height:110px;overflow:hidden}
+.tool b{font-size:19px}
+.tool.light{background:#fff;color:var(--ink)}
+.tool.fc{grid-row:span 2;background:#7C3AED;gap:8px;align-items:stretch}
+.tbtn{display:flex;align-items:center;min-height:46px;padding:0 14px;border-radius:12px;border:0;background:#6D28D9;color:#fff;font-weight:700;font-size:15px;text-decoration:none;flex-shrink:0}
+.tbtn.w{background:#fff;color:#5B21B6}
+.fc3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:stretch}
+.dropzone{position:relative;flex:1;min-height:150px;border:3px dashed #C4B5FD;border-radius:16px;background:#FAF5FF;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:14px;text-align:center;cursor:pointer}
+.cardgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;max-height:260px;overflow-y:auto}
+.mini{background:#F8FAFC;border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:2px}
+@media (min-width:761px){
+ body.home main{height:100vh;height:100dvh;overflow:hidden;padding:14px 18px;gap:12px;max-width:none}
+ body.home .homegrid{flex:1;min-height:0}
+ body.home .rightcol>.tools{min-height:0}
+}
+@media (max-width:900px){.homegrid{grid-template-columns:1fr}.tools{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:none}.tool.fc{grid-row:auto;grid-column:1/-1}.fc3{grid-template-columns:1fr}}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:14px 22px;border-radius:14px;font-weight:600;z-index:60}
 /* Today screen: fit everything on one tablet screen, no page scrolling */
 @media (min-width:761px){
