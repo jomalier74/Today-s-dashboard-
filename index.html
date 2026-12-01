@@ -147,7 +147,7 @@ body.fit .bigbtn,.bigbtn{align-self:stretch;min-height:62px;font-size:21px;font-
 .btn.purple{background:#7C3AED}
 .nextline{background:#fff;border-radius:16px;padding:10px 18px;display:flex;align-items:center;gap:12px;font-weight:600;flex-wrap:wrap}
 .tb-tools{font-size:18px;font-weight:800}
-.tools{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:12px}
+.tools{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:12px}
 .tool{border:0;border-radius:20px;padding:16px;color:#fff;text-align:left;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:4px;text-decoration:none;min-height:110px;overflow:hidden}
 .tool b{font-size:19px}
 .tool.light{background:#fff;color:var(--ink)}
@@ -194,7 +194,7 @@ body.fit .bigbtn,.bigbtn{align-self:stretch;min-height:62px;font-size:21px;font-
  body.home .wc-words{font-size:clamp(22px,3.2vh,32px)}
  body.home .bigbtn{min-height:56px;font-size:18px}
  body.home .rightcol{flex:1;min-height:0}
- body.home .tools{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
+ body.home .tools{grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
  body.home .tool.fc{grid-row:span 2;grid-column:auto}
  body.home .topbar .pill{padding:6px 10px;font-size:13px}
  .calwrap{grid-template-columns:1fr}
@@ -235,7 +235,7 @@ body.fit .bigbtn,.bigbtn{align-self:stretch;min-height:62px;font-size:21px;font-
  body.home .donow .btn{min-height:44px;font-size:15px;padding:0 14px}
  body.home .nextline{padding:8px 12px;font-size:14px;gap:8px}
  body.home .tb-tools{font-size:15px}
- body.home .tools{flex:1;min-height:0;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:8px}
+ body.home .tools{flex:1;min-height:0;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:8px}
  body.home .tool{min-height:0;padding:10px 12px}
  body.home .tool b{font-size:16px}
  body.home .tool .small{font-size:12px}
@@ -287,6 +287,14 @@ ul.lec{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;fon
 .caret{animation:blink 1s infinite;margin-left:3px}
 @media (orientation:portrait),(max-width:900px){.recgrid{grid-template-columns:1fr}.livetx{min-height:260px}}
 @media (min-width:761px) and (orientation:landscape){body.recfit main{height:100vh;height:100dvh;overflow:hidden}}
+.tutgrid{display:grid;grid-template-columns:minmax(300px,420px) minmax(0,1fr);gap:16px;align-items:stretch}
+.modegrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.chat{flex:1;min-height:340px;max-height:58vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:4px}
+.bub{max-width:85%;padding:12px 14px;border-radius:16px;font-size:17px;line-height:1.45}
+.bub.me{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:4px}
+.bub.ai{align-self:flex-start;background:#F1F5F9;color:var(--ink);border-bottom-left-radius:4px}
+.typing{display:flex;gap:5px}.typing i{width:8px;height:8px;border-radius:999px;background:#94A3B8;animation:blink 1s infinite}.typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+@media (orientation:portrait),(max-width:900px){.tutgrid{grid-template-columns:1fr}}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:14px 22px;border-radius:14px;font-weight:600;z-index:60}
 /* Today screen: fit everything on one tablet screen, no page scrolling */
 @media (min-width:761px){

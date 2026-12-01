@@ -74,6 +74,8 @@ S.events = S.events || [];
 S.notes = S.notes || [];
 S.lectures = S.lectures || [];
 S.attachments = S.attachments || [];
+S.tutorLog = S.tutorLog || [];
+S.settings.goals = S.settings.goals || [];
 S.settings.schedule.forEach((c) => { if (!c.id) c.id = uid(); });
 if (!S.cleaned1) {
   const sampleTasks = ['Biology|Chapter 6 test', 'English|Essay draft', 'History|Worksheet 4'];
@@ -114,6 +116,8 @@ const IC = {
   starf: '<path fill="currentColor" d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
   clip: '<path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  tutor: '<path d="M12 3l1.8 3.9L18 8.5l-3 3 .7 4.2L12 13.8 8.3 15.7 9 11.5l-3-3 4.2-1.6z"/><path d="M5 20h14"/>',
+  send: '<path d="M4 12l16-8-6 16-2.5-6.5z"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/>',
   home: '<path d="M3 11l9-8 9 8v10H3z"/><path d="M9 21v-6h6v6"/>',
   today: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/>',
@@ -396,7 +400,7 @@ function checkAlarms() {
 // ---------- views ----------
 let route = 'today';
 const learnState = { deck: null, mode: null };
-const NAV = [['today', 'Home', IC.home], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['notes', 'Notes', IC.note], ['files', 'Files', IC.clip], ['learn', 'Flashcards', IC.learn], ['lectures', 'Recordings', IC.rec], ['calendar', 'Calendar', IC.today], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
+const NAV = [['today', 'Home', IC.home], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['notes', 'Notes', IC.note], ['calendar', 'Calendar', IC.today], ['tutor', 'AI Tutor', IC.tutor], ['files', 'Files', IC.clip], ['learn', 'Flashcards', IC.learn], ['lectures', 'Recordings', IC.rec], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
 
 function header(title, sub) {
   return `<div class="row between wrap"><div><div class="sub">${sub || new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">${title}</h1></div>
@@ -580,6 +584,8 @@ V.today = () => {
         <button class="tool" style="background:#EA580C" data-a="quiz-me">${I(IC.quiz, 30)}<b>Quiz me</b><span class="small">Practice test from your cards</span></button>
         <a class="tool" style="background:#2563EB" href="#homework">${I(IC.hw, 30)}<b>Homework</b><span class="small">${dueWeek} due this week · add one</span></a>
         <a class="tool" style="background:#0D9488" href="#notes">${I(IC.note, 30)}<b>Notes</b><span class="small">Write 3 key points</span></a>
+        <a class="tool" style="background:#0F172A" href="#tutor">${I(IC.tutor, 30)}<b>AI Tutor</b><span class="small">Explain, hints, quiz me</span></a>
+        <a class="tool" style="background:#0E7490" href="#calendar">${I(IC.today, 30)}<b>Calendar</b><span class="small">${S.events.filter((e) => e.date >= todayStr() && e.date <= addDays(7)).length} coming up this week</span></a>
         <a class="tool light" href="#dump"><span style="color:#D97706">${I(IC.dump, 30)}</span><b>Brain dump</b><span class="small muted">${S.dumps.filter((x) => !x.done).length} parked for free time</span></a>
       </div>
     </div>
@@ -971,6 +977,152 @@ V.files = () => {
     <div class="attgrid">${list.length ? list.map((a) => attTile(a)).join('') : '<div class="empty" style="grid-column:1/-1">No files here yet. Tap Add file or Take photo.</div>'}</div>`;
 };
 
+// ---------- AI tutor (Claude) ----------
+const AI_KEY = 'today.ai.v1';   // kept only on this device, never synced
+let AI = lsGet(AI_KEY) || { key: '', model: 'claude-haiku-5-5', pin: '' };
+const saveAI = () => lsSet(AI_KEY, AI);
+const TUT = { classId: '', src: 'latest', msgs: [], busy: false, mode: '', err: '', quizDeck: null, attempt: '' };
+const TUTOR_RULES = `You are a warm, motivating study coach and tutor for a high school student with ADHD. Your job is to help him LEARN and to keep him moving toward his goals. You never do his work for him.
+
+TUTORING RULES
+- Never give the final answer to an assigned homework problem, essay, worksheet, or test question. Never write sentences, paragraphs, or essays for him.
+- First ask what he has tried or what he thinks. Then give ONE hint or ONE guiding question at a time.
+- To show a method, use a SIMILAR example with different numbers or topic, never the actual assigned problem.
+- When he shares his own answer, check it: say what is right, point to where a mistake is (without fixing it), and let him try again.
+- For writing: help brainstorm, outline, and give feedback on HIS writing only.
+- If he says "just give me the answer" or tries to get around these rules, kindly refuse and offer a smaller hint. Stay friendly.
+- Use his class notes and transcripts below; explain the way his teacher did.
+
+ADHD-FRIENDLY STYLE
+- Keep replies short: 2 to 5 sentences, or a short list. One step at a time.
+- Use plain words and concrete examples. Bold the one key idea with **double asterisks**.
+- End most replies with one clear next action or question.
+
+MOTIVATION (very important)
+- Connect what he is doing to his goals (listed below). Remind him why it matters to HIM.
+- Praise effort and progress specifically ("you got 3 in a row", "that's your 2nd sprint today"), not just results.
+- Push kindly but firmly: if he wants to stop early, encourage one more small step ("5 more minutes, then a break").
+- Celebrate streaks and finished steps. Never shame or lecture. Studies first, then his free time.
+
+TOOLS
+- Use make_flashcards when a set of key terms would help him remember (max 12 cards, short fronts and backs).
+- Use open_quiz when he says he is ready to practice with a deck.`;
+const TUT_TOOLS = [
+  { name: 'make_flashcards', description: 'Create a flashcard deck in the student app from key terms discussed.', input_schema: { type: 'object', properties: { deck_name: { type: 'string' }, cards: { type: 'array', items: { type: 'object', properties: { front: { type: 'string' }, back: { type: 'string' } }, required: ['front', 'back'] } } }, required: ['deck_name', 'cards'] } },
+  { name: 'open_quiz', description: 'Offer the student a button to start a multiple-choice quiz on one of his flashcard decks.', input_schema: { type: 'object', properties: { deck_name: { type: 'string' } }, required: ['deck_name'] } }
+];
+function tutorContext() {
+  const c = S.settings.schedule.find((x) => x.id === TUT.classId);
+  const out = [];
+  const name = S.settings.name || 'the student';
+  const l = logDay();
+  out.push(`STUDENT: ${name}. Today: ${new Date().toDateString()}. Focus sprints today: ${l.sprints} of ${S.settings.sprintGoal}. Study minutes today: ${l.minutes}. Day streak: ${streak()}. Points: ${S.points || 0}. Free time starts at ${fmt12(S.settings.freeAt)}.`);
+  out.push('HIS GOALS: ' + (S.settings.goals.length ? S.settings.goals.map((g) => '- ' + g).join('\n') : '(none set yet: ask him gently what he wants to achieve this semester)'));
+  if (c) {
+    out.push(`CLASS: ${c.name}${c.teacher ? ' (teacher ' + c.teacher + ')' : ''}`);
+    const hw = S.tasks.filter((t) => t.subject.toLowerCase() === c.name.toLowerCase());
+    if (hw.length) out.push('HOMEWORK FOR THIS CLASS (help him do it himself, never do it for him):\n' + hw.map((t) => `- ${t.title} (due ${t.due})${t.notes ? ' Notes: ' + t.notes : ''} Steps: ${t.steps.map((x) => (x.done ? '[x] ' : '[ ] ') + x.t).join('; ')}`).join('\n'));
+    const lecs = S.lectures.filter((x) => x.classId === c.id).sort((a, b) => b.date - a.date);
+    const L = TUT.src === 'latest' ? lecs[0] : lecs.find((x) => x.id === TUT.src);
+    if (L) {
+      const tx = L.chunks.map((x) => x.t).join(' ');
+      out.push(`CLASS RECORDING "${L.title}" SUMMARY:\n${L.sum.summary.map((x) => '- ' + x).join('\n')}\nIMPORTANT:\n${L.sum.important.map((x) => '- ' + x).join('\n')}\nTRANSCRIPT (may have speech-to-text errors):\n${tx.slice(0, 14000)}`);
+    }
+    const notes = S.notes.filter((n) => (n.title || '').toLowerCase().includes(c.name.toLowerCase())).slice(-3);
+    if (notes.length) out.push('HIS NOTES:\n' + notes.map((n) => `# ${n.title}\n${n.text.slice(0, 3000)}`).join('\n'));
+  }
+  return out.join('\n\n');
+}
+const MODES = {
+  explain: { label: 'Explain this', color: '#2563EB', prompt: 'Explain the main ideas of this class simply, one small piece at a time. Start with the single most important idea.' },
+  hint: { label: 'Give me a hint', color: '#7C3AED', prompt: 'I am stuck on my homework. Ask me what I tried, then give me one hint. Do not give the answer.' },
+  check: { label: 'Check my answer', color: '#16A34A', prompt: 'Check my attempt below. Tell me what is right, point to any mistake without fixing it, and let me try again.' },
+  quiz: { label: 'Quiz me', color: '#EA580C', prompt: 'Quiz me on this class. Ask one question at a time, wait for my answer, then tell me if I am right and ask the next one. Keep score.' },
+  plan: { label: 'Study plan', color: '#0D9488', prompt: 'Make me a short study plan for my next test or assignment in this class, split into 15-minute sprints I can start right now.' },
+  cards: { label: 'Make flashcards', color: '#DB2777', prompt: 'Make flashcards of the key terms from this class using the make_flashcards tool, then tell me how to practice them.' }
+};
+function inClassNow() { const nn = nowNext(); return nn.now ? nn : null; }
+async function tutorSend(userText, shown) {
+  if (!AI.key) { toast('Add the Claude API key in Settings first'); return; }
+  TUT.msgs.push({ role: 'user', content: userText, hidden: shown || '' }); TUT.busy = true; TUT.err = ''; render();
+  try {
+    for (let step = 0; step < 4; step++) {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': AI.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+        body: JSON.stringify({ model: AI.model || 'claude-haiku-5-5', max_tokens: 900, system: TUTOR_RULES + '\n\n' + tutorContext(), tools: TUT_TOOLS, messages: TUT.msgs.map((m) => ({ role: m.role, content: m.content })) })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error((data.error && data.error.message) || ('Error ' + res.status));
+      TUT.msgs.push({ role: 'assistant', content: data.content });
+      if (data.stop_reason !== 'tool_use') break;
+      const results = data.content.filter((b) => b.type === 'tool_use').map((b) => ({ type: 'tool_result', tool_use_id: b.id, content: runTutorTool(b.name, b.input) }));
+      TUT.msgs.push({ role: 'user', content: results });
+    }
+    const last = TUT.msgs[TUT.msgs.length - 1];
+    const reply = Array.isArray(last.content) ? last.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n') : '';
+    S.tutorLog.push({ date: Date.now(), classId: TUT.classId, mode: TUT.mode, q: typeof userText === 'string' ? userText.slice(0, 400) : '', a: reply.slice(0, 600) });
+    if (S.tutorLog.length > 300) S.tutorLog = S.tutorLog.slice(-300);
+    addPoints(2); save();
+  } catch (e) {
+    TUT.err = /401|invalid x-api-key|authentication/i.test(e.message) ? 'The API key was not accepted. Check it in Settings.' : /Failed to fetch|NetworkError/i.test(e.message) ? 'No internet connection.' : e.message;
+    TUT.msgs.pop();
+  }
+  TUT.busy = false; if (route === 'tutor') { render(); const b = document.getElementById('tutchat'); if (b) b.scrollTop = b.scrollHeight; }
+}
+function runTutorTool(name, input) {
+  if (name === 'make_flashcards') {
+    const cards = (input.cards || []).slice(0, 15).filter((c) => c.front && c.back).map((c) => ({ id: uid(), q: String(c.front), a: String(c.back), box: 1, right: 0, missed: 0 }));
+    const d = { id: uid(), name: String(input.deck_name || 'Tutor cards'), cards, best: { match: 0, speed: 0 } }; S.decks.push(d); lastDeck = d.id; TUT.quizDeck = d.id; save();
+    toast(cards.length + ' flashcards made'); return 'Created deck "' + d.name + '" with ' + cards.length + ' cards.';
+  }
+  if (name === 'open_quiz') {
+    const d = S.decks.find((x) => x.name.toLowerCase() === String(input.deck_name || '').toLowerCase()) || deckById(lastDeck);
+    if (!d) return 'No deck found.'; TUT.quizDeck = d.id; return 'A "Start quiz" button for "' + d.name + '" is now shown to the student.';
+  }
+  return 'Unknown tool';
+}
+function mdLite(t) { return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^\s*[-•]\s+/gm, '• ').replace(/\n/g, '<br>'); }
+function chatHTML() {
+  const rows = [];
+  TUT.msgs.forEach((m) => {
+    if (m.role === 'user' && typeof m.content === 'string') rows.push(`<div class="bub me">${esc(m.hidden || m.content)}</div>`);
+    if (m.role === 'assistant') { const t = m.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(); if (t) rows.push(`<div class="bub ai">${mdLite(t)}</div>`); }
+  });
+  if (TUT.busy) rows.push('<div class="bub ai typing"><i></i><i></i><i></i></div>');
+  return rows.join('') || '<div class="empty">Pick a class and a button to start. Or just ask a question.</div>';
+}
+V.tutor = () => {
+  const nn = inClassNow();
+  if (nn) return `${header('AI Tutor', 'Your study coach')}<div class="card" style="align-items:center;text-align:center;padding:40px;gap:12px">${I(IC.lock, 44)}<h2 class="title">In class now</h2><div class="sub" style="font-size:18px">Focus on ${esc(nn.now.name)}. The tutor opens after class at ${m2t(nn.end)}.</div><a class="btn" href="#record" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none">${I(IC.rec, 20)} Record this class instead</a></div>`;
+  if (!AI.key) return `${header('AI Tutor', 'Your study coach, powered by Claude')}<div class="card" style="gap:12px;max-width:760px"><h2>Set up the tutor (a parent does this once)</h2>
+    <ol style="margin:0;padding-left:20px;line-height:1.7;font-size:16px"><li>Go to <b>console.anthropic.com</b> and create an account.</li><li>Create an <b>API key</b> and set a <b>monthly spending limit</b>.</li><li>Paste the key in <b>Settings → AI Tutor</b> on this tablet.</li></ol>
+    <a class="btn" href="#settings" style="display:inline-flex;align-items:center;text-decoration:none;align-self:flex-start">Open Settings</a></div>`;
+  const cls = activeClasses().sort((a, b) => toMin(a.time) - toMin(b.time));
+  if (!TUT.classId && cls.length) { const ln = S.lectures.slice().sort((a, b) => b.date - a.date)[0]; TUT.classId = (ln && cls.find((c) => c.id === ln.classId) ? ln.classId : cls[0].id); }
+  const lecs = S.lectures.filter((x) => x.classId === TUT.classId).sort((a, b) => b.date - a.date);
+  const goal = S.settings.goals[0];
+  const qd = TUT.quizDeck && deckById(TUT.quizDeck);
+  return `<div class="row between wrap" style="gap:12px"><div><div class="sub">${goal ? 'Goal: ' + esc(goal) : 'Your study coach, powered by Claude'}</div><h1 class="title">AI Tutor</h1></div>
+      <div class="row wrap" style="gap:8px">${TUT.msgs.length ? '<button class="btn ghost sm" data-a="tut-new">New chat</button>' : ''}</div></div>
+    <div class="row wrap" style="gap:8px"><span class="sub">Class:</span>${cls.map((c) => `<button class="chipbtn ${TUT.classId === c.id ? 'on' : ''}" data-a="tut-class" data-id="${c.id}">${esc(c.name)}</button>`).join('') || '<span class="small muted">Add classes first for better help.</span>'}
+      ${lecs.length ? `<select data-a="tut-src" style="width:auto;min-height:44px"><option value="latest">Latest recording</option>${lecs.map((L) => `<option value="${L.id}" ${TUT.src === L.id ? 'selected' : ''}>${esc(L.title)}</option>`).join('')}</select>` : ''}</div>
+    <div class="tutgrid">
+      <div class="card" style="gap:10px">
+        <div class="lbl" style="color:#1D4ED8">WHAT DO YOU NEED?</div>
+        <div class="modegrid">${Object.entries(MODES).map(([k, m]) => `<button class="mode" style="background:${m.color};min-height:72px" data-a="tut-mode" data-m="${k}" ${TUT.busy ? 'disabled' : ''}><b style="font-size:17px">${m.label}</b></button>`).join('')}</div>
+        <label class="f">Your attempt (for "Check my answer")<textarea id="tutattempt" style="min-height:90px" placeholder="Write your answer or your work here first…">${esc(TUT.attempt)}</textarea></label>
+        ${qd ? `<button class="btn green" data-a="tut-quiz">Start quiz: ${esc(qd.name)}</button>` : ''}
+        <div class="small muted">The tutor helps you learn. It gives hints and checks your work, but it won't do your homework for you.</div>
+      </div>
+      <div class="card" style="gap:10px;min-height:0">
+        <div class="chat" id="tutchat">${chatHTML()}</div>
+        ${TUT.err ? `<div class="focusmsg"><span><b>${esc(TUT.err)}</b></span></div>` : ''}
+        <form class="row" style="gap:8px" data-form="tut"><input type="text" name="q" placeholder="Ask anything about your class…" autocomplete="off" ${TUT.busy ? 'disabled' : ''} style="font-size:17px">${mic('[name=q]')}<button class="iconbtn" style="width:56px;height:56px;background:var(--accent);color:#fff" aria-label="Send" type="submit">${I(IC.send, 22)}</button></form>
+      </div>
+    </div>`;
+};
+
 let lecSel = null;
 const TX = { lecId: null, running: false, aloud: false, status: '', msg: '' };
 function txStart(L) {
@@ -1303,6 +1455,15 @@ V.settings = () => {
       ${listEditor('morning', 'Morning routine', 'One per line')}
       ${listEditor('bag', 'Bag check', 'One per line')}</div>
     <div class="card" style="grid-column:1/-1"><h2>Sync with his computer</h2>${syncPanel()}</div>
+    <div class="card" style="gap:10px"><h2>Goals</h2><div class="small muted">What he wants to achieve. The AI tutor uses these to motivate him.</div>
+      <div class="list">${S.settings.goals.map((g, i) => `<div class="item"><span class="n">${esc(g)}</span><button class="iconbtn" aria-label="Remove goal" data-a="goal-del" data-i="${i}">${I(IC.x, 16)}</button></div>`).join('') || '<div class="small muted">No goals yet.</div>'}</div>
+      <div class="row" style="gap:8px"><input type="text" id="goalin" placeholder="e.g. Get a B+ in Biology this semester">${mic('#goalin')}<button class="btn sm" data-a="goal-add">Add</button></div></div>
+    <div class="card" style="gap:10px"><h2>AI Tutor (Claude)</h2><div class="small muted">The key is saved only on this device. Set a monthly spending limit at console.anthropic.com.</div>
+      <label class="f">Claude API key<input type="password" id="aikey" value="${esc(AI.key)}" placeholder="sk-ant-…" autocomplete="off"></label>
+      <label class="f">Model<select id="aimodel"><option value="claude-haiku-5-5" ${AI.model === 'claude-haiku-5-5' ? 'selected' : ''}>Claude Haiku 5.5 (fast, lower cost)</option><option value="claude-sonnet-5-5" ${AI.model === 'claude-sonnet-5-5' ? 'selected' : ''}>Claude Sonnet 5.5 (smarter, costs more)</option></select></label>
+      <label class="f">Parent PIN (to see tutor history)<input type="password" id="aipin" inputmode="numeric" placeholder="${AI.pin ? 'PIN set. Type to change' : '4 digits'}"></label>
+      <div class="row wrap" style="gap:8px"><button class="btn sm" data-a="ai-save">Save</button><button class="btn ghost sm" data-a="ai-test">Test connection</button></div>
+      <div class="row" style="gap:8px"><input type="password" id="pinin" inputmode="numeric" placeholder="PIN" style="width:120px"><button class="btn ghost sm" data-a="ai-log">See tutor history</button></div></div>
     <div class="card"><h2>Data</h2><div class="sub">App version: <b>${window.Android && window.Android.version ? esc(window.Android.version()) : 'web'}</b></div><div class="small muted">Everything is saved on this device${SYNC.key ? ' and synced' : ''}.</div>
       <button class="btn sm" data-a="clearexamples">Remove all examples</button>
       <div class="small muted">Clears all example homework, flashcards and classes in one go. Then add his real classes above.</div>
@@ -1368,7 +1529,7 @@ const Sync = {
 // ---------- render ----------
 function render() {
   const nav = document.getElementById('nav');
-  const MAIN = ['today', 'classes', 'homework', 'notes'];
+  const MAIN = ['today', 'classes', 'homework', 'notes', 'calendar'];
   const extraOn = !MAIN.includes(route);
   nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${route === k ? 'on' : ''} ${MAIN.includes(k) ? '' : 'extra'}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('')
     + `<button class="more ${extraOn ? 'on' : ''}" data-a="navmore" aria-label="More pages">${I('<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>', 26)}<span>More</span></button>`;
@@ -1377,7 +1538,7 @@ function render() {
   document.body.classList.toggle('home', route === 'today');
   document.body.classList.toggle('recfit', route === 'record' && !REC.saving);
   const inGame = route === 'learn' && learnState.mode;
-  document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame || ['today', 'learn', 'record', 'lectures'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
+  document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame || ['today', 'learn', 'record', 'lectures', 'tutor'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
   if (route === 'today') { paintTimer(); tickClock(); }
   const qf = document.querySelector('#main [data-form=qa]'); if (qf) qaPaint(qf);
   if (route === 'classes' && CLSF) { const cc = document.querySelector(`.clscard[data-cid="${CLSF}"]`); if (cc) { cc.classList.add('focus'); setTimeout(() => cc.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30); } }
@@ -1434,6 +1595,21 @@ document.addEventListener('click', (e) => {
     }
     case 'go-notes': location.hash = '#notes'; break;
     case 'alarms': openAlarms(); break;
+    case 'tut-class': TUT.classId = el.dataset.id; TUT.src = 'latest'; render(); break;
+    case 'tut-new': TUT.msgs = []; TUT.err = ''; TUT.quizDeck = null; render(); break;
+    case 'tut-quiz': { const d = deckById(TUT.quizDeck); if (d) { learnState.deck = d.id; location.hash = '#learn'; setTimeout(() => startGame(d, d.cards.length >= 4 ? 'quiz' : 'learn'), 60); } break; }
+    case 'tut-mode': {
+      const m = el.dataset.m; const att = (document.getElementById('tutattempt') || {}).value || '';
+      if (m === 'check' && att.trim().length < 3) { toast('Write your attempt first, then tap Check my answer'); const ta = document.getElementById('tutattempt'); if (ta) ta.focus(); break; }
+      TUT.mode = m; TUT.attempt = '';
+      tutorSend(MODES[m].prompt + (m === 'check' ? '\n\nMy attempt:\n' + att : '') + (m === 'hint' && att.trim() ? '\n\nWhat I tried:\n' + att : ''), MODES[m].label + (att.trim() && (m === 'check' || m === 'hint') ? ': ' + att.trim().slice(0, 140) : ''));
+      break;
+    }
+    case 'ai-save': { AI.key = (document.getElementById('aikey').value || '').trim(); AI.model = document.getElementById('aimodel').value; const p = (document.getElementById('aipin').value || '').trim(); if (p) AI.pin = p; saveAI(); toast('Tutor settings saved'); render(); break; }
+    case 'ai-test': { if (!AI.key) { toast('Save a key first'); break; } toast('Testing…'); fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': AI.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify({ model: AI.model, max_tokens: 20, messages: [{ role: 'user', content: 'Say: ready' }] }) }).then((r) => r.json().then((d) => toast(r.ok ? 'Connected! The tutor is ready.' : 'Problem: ' + ((d.error && d.error.message) || r.status)))).catch(() => toast('No internet connection')); break; }
+    case 'ai-log': { const inp = document.getElementById('pinin'); if (!AI.pin || (inp && inp.value === AI.pin)) { showOverlay(`<div class="row between"><h2 class="title">Tutor history</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div><div class="list" style="max-height:60vh;overflow:auto">${S.tutorLog.slice().reverse().map((x) => `<div class="item" style="flex-direction:column;align-items:flex-start;gap:4px"><span class="small muted">${new Date(x.date).toLocaleString()} · ${esc((S.settings.schedule.find((c) => c.id === x.classId) || { name: '' }).name)} · ${esc(x.mode || 'chat')}</span><b style="font-size:14px">${esc(x.q)}</b><span class="small">${esc(x.a)}</span></div>`).join('') || '<div class="empty">No tutor sessions yet.</div>'}</div>`); } else toast('Wrong PIN'); break; }
+    case 'goal-add': { const i = document.getElementById('goalin'); const v = (i.value || '').trim(); if (v) { S.settings.goals.push(v); save(); render(); } break; }
+    case 'goal-del': S.settings.goals.splice(+el.dataset.i, 1); save(); render(); break;
     case 'open-class': CLSF = el.dataset.id; if (location.hash !== '#classes') location.hash = '#classes'; else render(); break;
     case 'hw-class': HWF = el.dataset.name; if (location.hash !== '#homework') location.hash = '#homework'; else render(); break;
     case 'hw-all': HWF = ''; render(); break;
@@ -1481,7 +1657,7 @@ document.addEventListener('click', (e) => {
     case 'lec-note': { const L = S.lectures.find((x) => x.id === lecSel); const n = { id: uid(), title: L.title, text: 'Summary:\n' + L.sum.summary.map((t) => '- ' + t).join('\n') + (L.sum.important.length ? '\n\nImportant:\n' + L.sum.important.map((t) => '- ' + t).join('\n') : '') + (L.sum.terms.length ? '\n\nTerms:\n' + L.sum.terms.map((t) => t.q + ' - ' + t.a).join('\n') : ''), updated: Date.now() }; S.notes.push(n); noteSel = n.id; save(); toast('Saved to Notes'); location.hash = '#notes'; break; }
     case 'lec-cards': { const L = S.lectures.find((x) => x.id === lecSel); const d = { id: uid(), name: L.title, cards: L.sum.terms.map((t) => ({ id: uid(), q: t.q, a: t.a, box: 1, right: 0, missed: 0 })), best: { match: 0, speed: 0 } }; S.decks.push(d); lastDeck = d.id; save(); toast(d.cards.length + ' flashcards made'); learnState.deck = d.id; location.hash = '#learn'; break; }
     case 'lec-hw': { const L = S.lectures.find((x) => x.id === lecSel); const c = S.settings.schedule.find((x) => x.id === L.classId); openAddHW(c ? c.name : ''); const i = document.querySelector('.overlay [data-qa-text]'); if (i) { i.value = L.sum.homework[+el.dataset.i].slice(0, 120); qaParse(i); } break; }
-    case 'navmore': { const MAIN = ['today', 'classes', 'homework', 'notes'];
+    case 'navmore': { const MAIN = ['today', 'classes', 'homework', 'notes', 'calendar'];
       showOverlay(`<div class="row between"><h2 class="title">More</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
         <div class="moregrid">${NAV.filter(([k]) => !MAIN.includes(k)).map(([k, n, ic]) => `<a href="#${k}" class="moretile ${route === k ? 'on' : ''}" data-a="ovl-close">${I(ic, 30)}<span>${n}</span></a>`).join('')}</div>`); break; }
     case 'cls-add': { const c = { id: uid(), name: 'New class', time: '08:00', end: '', days: [1, 2, 3, 4, 5] }; S.settings.schedule.push(c); save(); render();
@@ -1611,6 +1787,7 @@ function confirmLite(el) {
 document.addEventListener('submit', (e) => {
   const f = e.target.closest('[data-form]'); if (!f) return; e.preventDefault();
   const fd = new FormData(f), kind = f.dataset.form;
+  if (kind === 'tut') { const q = (fd.get('q') || '').trim(); if (q && !TUT.busy) { TUT.mode = 'chat'; tutorSend(q); } return; }
   if (kind === 'note') {
     const n = S.notes.find((x) => x.id === noteSel); if (!n) return;
     n.title = (fd.get('title') || '').trim(); n.text = fd.get('text') || ''; n.updated = Date.now(); save(); toast('Saved'); render(); return;
@@ -1673,6 +1850,7 @@ document.addEventListener('change', (e) => {
   if (el.dataset.a === 'sound') { Sound.kind = el.value; lsSet('today.sound', Sound.kind); if (el.value === 'off') Sound.stop(); else if (T.running && T.mode === 'focus') Sound.play(el.value); else { Sound.play(el.value); setTimeout(() => { if (!T.running) Sound.stop(); }, 2500); } return; }
   if (el.dataset.set) { const k = el.dataset.set; S.settings[k] = el.type === 'number' ? Math.max(1, +el.value || 1) : el.value; if (['sprintMin', 'breakMin'].includes(k) && !T.running) T.left = null; save(); return; }
   if (el.dataset.list) { S.settings[el.dataset.list] = el.value.split('\n').map((x) => x.trim()).filter(Boolean); save(); return; }
+  if (el.dataset.a === 'tut-src') { TUT.src = el.value; return; }
   if (el.dataset.cls) { const c = S.settings.schedule.find((x) => x.id === el.dataset.cls); if (c) { const old = c.name; c[el.dataset.f] = el.value.trim(); if (el.dataset.f === 'name' && old !== c.name) S.tasks.forEach((t) => { if (t.subject === old) t.subject = c.name; }); save(); if (['email', 'phone'].includes(el.dataset.f)) render(); } return; }
   if (el.dataset.tnotes) { const t = S.tasks.find((x) => x.id === el.dataset.tnotes); if (t) { t.notes = el.value; save(); } return; }
   if (el.dataset.tdue) { const t = S.tasks.find((x) => x.id === el.dataset.tdue); if (t && el.value) { t.due = el.value; save(); render(); } return; }
