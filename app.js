@@ -72,6 +72,7 @@ let S = lsGet(KEY);
 if (!S || S.v !== 1) { S = defaults(); S.tasks = []; S.decks = []; S.settings.schedule = []; }
 S.events = S.events || [];
 S.notes = S.notes || [];
+S.lectures = S.lectures || [];
 S.settings.schedule.forEach((c) => { if (!c.id) c.id = uid(); });
 if (!S.cleaned1) {
   const sampleTasks = ['Biology|Chapter 6 test', 'English|Essay draft', 'History|Worksheet 4'];
@@ -108,6 +109,8 @@ const IC = {
   school: '<path d="M3 9l9-5 9 5-9 5z"/><path d="M7 11.5V16c0 1.5 2.5 3 5 3s5-1.5 5-3v-4.5"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+  rec: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor"/>',
+  starf: '<path fill="currentColor" d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/>',
   home: '<path d="M3 11l9-8 9 8v10H3z"/><path d="M9 21v-6h6v6"/>',
   today: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/>',
@@ -389,7 +392,7 @@ function checkAlarms() {
 // ---------- views ----------
 let route = 'today';
 const learnState = { deck: null, mode: null };
-const NAV = [['today', 'Home', IC.home], ['calendar', 'Calendar', IC.today], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['learn', 'Flashcards', IC.learn], ['notes', 'Notes', IC.note], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
+const NAV = [['today', 'Home', IC.home], ['calendar', 'Calendar', IC.today], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['learn', 'Flashcards', IC.learn], ['notes', 'Notes', IC.note], ['lectures', 'Recordings', IC.rec], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
 
 function header(title, sub) {
   return `<div class="row between wrap"><div><div class="sub">${sub || new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">${title}</h1></div>
@@ -414,12 +417,19 @@ function timeWords(d) {
 function clockFace() {
   const st = S.settings.clockStyle || 'digital';
   if (st === 'analog') {
-    const ticks = Array.from({ length: 12 }, (_, i) => `<line x1="100" y1="${i % 3 ? 14 : 10}" x2="100" y2="${i % 3 ? 24 : 30}" stroke="${i % 3 ? '#94A3B8' : '#0F172A'}" stroke-width="${i % 3 ? 3 : 6}" stroke-linecap="round" transform="rotate(${i * 30} 100 100)"/>`).join('');
-    return `<svg class="analog" viewBox="0 0 200 200" role="img" aria-label="${wallTime()}" id="analog"><circle cx="100" cy="100" r="96" fill="#fff" stroke="#172554" stroke-width="6"/>${ticks}
-      <line id="hh" x1="100" y1="100" x2="100" y2="52" stroke="#0F172A" stroke-width="9" stroke-linecap="round"/>
-      <line id="mh" x1="100" y1="100" x2="100" y2="30" stroke="#2563EB" stroke-width="6" stroke-linecap="round"/>
-      <line id="sh" x1="100" y1="112" x2="100" y2="24" stroke="#EA580C" stroke-width="2.5" stroke-linecap="round"/>
-      <circle cx="100" cy="100" r="7" fill="#0F172A"/></svg>`;
+    const dots = Array.from({ length: 60 }, (_, i) => i % 5 ? `<circle cx="100" cy="17" r="1.1" fill="#CBD5E1" transform="rotate(${i * 6} 100 100)"/>` : '').join('');
+    const marks = Array.from({ length: 12 }, (_, i) => i % 3 ? `<line x1="100" y1="15" x2="100" y2="23" stroke="#94A3B8" stroke-width="3" stroke-linecap="round" transform="rotate(${i * 30} 100 100)"/>` : '').join('');
+    const nums = [['12', 100, 37], ['3', 166, 106], ['6', 100, 174], ['9', 34, 106]].map(([t, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" font-size="19" font-weight="800" fill="#0F172A" font-family="Inter,system-ui,sans-serif">${t}</text>`).join('');
+    const ap = new Date().getHours() < 12 ? 'AM' : 'PM';
+    return `<svg class="analog modern" viewBox="0 0 200 200" role="img" aria-label="${wallTime()}" id="analog">
+      <circle cx="100" cy="100" r="97" fill="#EEF2FF"/>
+      <circle cx="100" cy="100" r="90" fill="#FFFFFF"/>
+      ${dots}${marks}${nums}
+      <text id="aap" x="100" y="138" text-anchor="middle" font-size="11" font-weight="700" letter-spacing="2" fill="#94A3B8" font-family="Inter,system-ui,sans-serif">${ap}</text>
+      <line id="hh" x1="100" y1="106" x2="100" y2="58" stroke="#0F172A" stroke-width="7" stroke-linecap="round"/>
+      <line id="mh" x1="100" y1="108" x2="100" y2="32" stroke="#334155" stroke-width="4.5" stroke-linecap="round"/>
+      <g id="sh"><line x1="100" y1="120" x2="100" y2="26" stroke="#F97316" stroke-width="2" stroke-linecap="round"/><circle cx="100" cy="100" r="5.5" fill="#F97316"/></g>
+      <circle cx="100" cy="100" r="2.2" fill="#FFFFFF"/></svg>`;
   }
   if (st === 'words') return `<div class="wc-words" id="wcwords">${timeWords(new Date())}</div><div class="wc-small" id="wctime">${wallTime()}</div>`;
   return `<div class="wc-time" id="wcdig">${digHTML()}</div>`;
@@ -436,6 +446,7 @@ function tickClock() {
     a.querySelector('#mh').setAttribute('transform', `rotate(${m * 6} 100 100)`);
     a.querySelector('#sh').setAttribute('transform', `rotate(${s2 * 6} 100 100)`);
     a.setAttribute('aria-label', wallTime());
+    const ap = a.querySelector('#aap'); if (ap) ap.textContent = d.getHours() < 12 ? 'AM' : 'PM';
   }
 }
 function digHTML() { const t = wallTime(), m = t.match(/^(.*?)\s*([AaPp]\.?\s?[Mm]\.?)$/); return m ? `${m[1]}<span class="ampm">${m[2]}</span>` : t; }
@@ -489,7 +500,8 @@ V.today = () => {
   let now;
   if (nn.now) {
     const pct = Math.min(100, Math.round((nowMin() - nn.start) / (nn.end - nn.start) * 100));
-    now = `<div class="lbl">RIGHT NOW</div><div class="dn-title">${esc(nn.now.name)}</div><div class="dn-step">Class until ${m2t(nn.end)}. Phone away, pay attention.</div><div class="dn-bar"><i style="width:${pct}%"></i></div>`;
+    now = `<div class="lbl">RIGHT NOW</div><div class="dn-title">${esc(nn.now.name)}</div><div class="dn-step">Class until ${m2t(nn.end)}. Phone away, pay attention.</div><div class="dn-bar"><i style="width:${pct}%"></i></div>
+    <div class="row" style="gap:12px"><a class="btn white" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:#DC2626" href="#record" data-cls-hint="${nn.now.id || ''}">${I(IC.rec, 20)} Record this class</a></div>`;
   } else if (t) {
     const idx = t.steps.findIndex((x) => !x.done);
     if (idx === -1) {
@@ -509,7 +521,8 @@ V.today = () => {
   const dueWeek = S.tasks.filter((x) => x.due <= addDays(7)).length;
   return `<div class="topbar">
     <div class="tb-date">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })} <span class="muted">· ${nowT}${mode ? ' · ' + mode : ''}</span>${S.settings.name ? '' : ''}</div>
-    <div class="row" style="gap:10px">
+    <div class="row wrap" style="gap:10px">
+      <a class="recbtn" href="#record">${I(IC.rec, 20)} Record class</a>
       <div class="pill" style="background:#fff;color:#334155">${I(unlocked ? IC.unlock : IC.lock, 18)} ${unlocked ? 'Free time unlocked!' : 'Free time at ' + m2t(toMin(S.settings.freeAt))}<span class="minibar"><i style="width:${Math.min(100, l.sprints / goal * 100)}%"></i></span>${l.sprints} of ${goal}</div>
       <span class="pill" style="background:#FFF7ED;color:#9A3412">${I(IC.flame, 18)} ${streak()}-day streak</span>
       <span class="pill" style="background:#EEF2FF;color:#3730A3">${I(IC.star, 18)} ${S.points || 0} pts</span>
@@ -705,10 +718,138 @@ V.classes = () => {
         <button class="btn sm" data-a="cls-hw" data-name="${esc(c.name)}">${I(IC.plus, 18)} Homework</button>
         ${c.email ? `<a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none" href="mailto:${esc(c.email)}">${I(IC.mail, 18)} Email teacher</a>` : ''}
         ${c.phone ? `<a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none" href="tel:${esc(c.phone)}">${I(IC.phone, 18)} Call</a>` : ''}
+        <a class="btn soft sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:#DC2626" href="#record" data-cls-hint="${c.id}">${I(IC.rec, 18)} Record</a>
         <button class="btn ghost sm" data-a="cls-del" data-id="${c.id}" style="margin-left:auto">Delete</button></div>
+      ${S.lectures.filter((x) => x.classId === c.id).length ? `<div class="row wrap" style="gap:6px"><span class="small muted">Recordings:</span>${S.lectures.filter((x) => x.classId === c.id).sort((a, b) => b.date - a.date).slice(0, 4).map((x) => `<button class="chip c-blue" style="border:0" data-a="lec-open" data-id="${x.id}">${new Date(x.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</button>`).join('')}</div>` : ''}
       ${due.length ? `<div class="list">${due.map((t) => `<div class="row between" style="gap:8px"><span style="font-weight:600">${esc(t.title)}</span>${dueChip(t.due)}</div>`).join('')}</div>` : '<div class="small muted">No homework for this class.</div>'}
     </div>`;
   }).join('') : '<div class="empty">No classes yet. Tap "Add a class".</div>'}</div>`;
+};
+
+// ---------- class recording ----------
+const REC = { running: false, chunks: [], partial: '', start: 0, elapsed: 0, timer: null, web: null, classHint: '', saving: false, err: '' };
+const STOP = new Set('a an the and or but so of to in on at for with by from as is are was were be been being it its this that these those there here we you they he she i me my our your their them us do does did not no yes if then than just like um uh okay ok so right gonna going get got have has had can could would should will what when where which who how why all some any more most very really also about into out up down over again one two three'.split(' '));
+const CUE_IMPORTANT = /\b(important|remember|don'?t forget|make sure|pay attention|write (this|that) down|key (point|idea|term|concept)|on the (test|quiz|exam|final)|will be (on|tested)|you need to know|definition|main idea)\b/i;
+const CUE_HW = /\b(homework|due|assignment|turn (it )?in|read (pages?|chapter)|worksheet|project|essay|lab report|test|quiz|exam|study for|tomorrow|next class|by (monday|tuesday|wednesday|thursday|friday))\b/i;
+function recText() { return REC.chunks.map((c) => c.t).join(' '); }
+function summarize(chunks) {
+  const words = (t) => t.toLowerCase().match(/[a-z][a-z'-]{2,}/g) || [];
+  const freq = {};
+  chunks.forEach((c) => words(c.t).forEach((w) => { if (!STOP.has(w)) freq[w] = (freq[w] || 0) + 1; }));
+  const scored = chunks.map((c, i) => {
+    const ws = words(c.t).filter((w) => !STOP.has(w));
+    let sc = ws.reduce((a, w) => a + (freq[w] || 0), 0) / Math.sqrt(ws.length + 1);
+    if (CUE_IMPORTANT.test(c.t)) sc *= 1.8; if (c.star) sc *= 2.2; if (ws.length < 4) sc *= 0.3;
+    return { i, sc, t: c.t };
+  });
+  const n = Math.max(3, Math.min(8, Math.round(chunks.length / 6)));
+  const summary = scored.slice().sort((a, b) => b.sc - a.sc).slice(0, n).sort((a, b) => a.i - b.i).map((x) => x.t);
+  const important = chunks.filter((c) => c.star || CUE_IMPORTANT.test(c.t)).map((c) => c.t);
+  const homework = chunks.filter((c) => CUE_HW.test(c.t)).map((c) => c.t);
+  const terms = []; const seen = new Set();
+  chunks.forEach((c) => {
+    const re = /\b([a-z][a-z -]{2,30}?)\s+(?:is|are|means|refers to|is called|is defined as|stands for)\s+(?:a |an |the |when |how )?([^.?!]{6,90})/gi; let m;
+    while ((m = re.exec(c.t))) {
+      let f = m[1].trim().replace(/^(the|a|an|so|and|now|this|that|okay)\s+/i, '');
+      const fw = f.split(/\s+/); if (fw.length > 4) f = fw.slice(-3).join(' ');
+      if (f.length < 3 || STOP.has(f.toLowerCase()) || seen.has(f.toLowerCase()) || f.toLowerCase().split(/\s+/).some((w) => /^(we|you|i|they|he|she|it|your|our|my|their|everyone|everybody|today|tomorrow|this|that|there|here|homework|what|which|who|thing|things|something|question|answer|test|quiz)$/.test(w))) continue;
+      seen.add(f.toLowerCase()); terms.push({ q: f.charAt(0).toUpperCase() + f.slice(1), a: m[2].trim() });
+    }
+  });
+  const top = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([w]) => w);
+  return { summary, important, homework, terms: terms.slice(0, 20), topWords: top };
+}
+function recStart() {
+  REC.err = ''; REC.running = true; REC.start = Date.now();
+  if (window.Android && window.Android.startTranscribe) window.Android.startTranscribe();
+  else {
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!R) { REC.running = false; REC.err = 'This device can\'t write down speech. Use the app on the tablet, or Chrome on a computer.'; render(); return; }
+    const r = new R(); r.continuous = true; r.interimResults = true; r.lang = navigator.language || 'en-US';
+    r.onresult = (e) => { let part = ''; for (let i = e.resultIndex; i < e.results.length; i++) { const t = e.results[i][0].transcript.trim(); if (e.results[i].isFinal) { if (t) window.__tx('final', t); } else part += t + ' '; } window.__tx('partial', part.trim()); };
+    r.onerror = (e) => { if (e.error === 'not-allowed') { REC.running = false; window.__tx('error', 'Allow the microphone to record.'); } };
+    r.onend = () => { if (REC.running) { try { r.start(); } catch (x) {} } };
+    REC.web = r; try { r.start(); } catch (x) {}
+  }
+  clearInterval(REC.timer);
+  REC.timer = setInterval(() => { const e = document.getElementById('rectime'); if (e) e.textContent = fmtDur(REC.elapsed + Date.now() - REC.start); }, 1000);
+  render();
+}
+function recPause() {
+  REC.running = false; REC.elapsed += Date.now() - REC.start; clearInterval(REC.timer);
+  if (window.Android && window.Android.stopTranscribe) window.Android.stopTranscribe();
+  if (REC.web) { try { REC.web.stop(); } catch (x) {} REC.web = null; }
+  if (REC.partial) { REC.chunks.push({ t: REC.partial, star: false }); REC.partial = ''; }
+  render();
+}
+const fmtDur = (ms) => { const s = Math.floor(ms / 1000); return (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60); };
+window.__tx = (type, text) => {
+  if (type === 'final') { REC.chunks.push({ t: text.trim(), star: false }); REC.partial = ''; }
+  else if (type === 'partial') REC.partial = text;
+  else if (type === 'error') { REC.err = text; REC.running = false; clearInterval(REC.timer); }
+  if (route === 'record') {
+    const box = document.getElementById('rectx');
+    if (box && type !== 'error') {
+      box.innerHTML = recTranscriptHTML(); box.scrollTop = box.scrollHeight;
+      const c = document.getElementById('reccount'); if (c) c.textContent = REC.chunks.length + ' lines';
+    } else render();
+  }
+};
+function recTranscriptHTML() {
+  return REC.chunks.map((c, i) => `<p class="${c.star ? 'star' : ''}" data-a="recstar" data-i="${i}">${c.star ? I(IC.starf, 16) + ' ' : ''}${esc(c.t)}</p>`).join('') + (REC.partial ? `<p class="partial">${esc(REC.partial)}</p>` : '') || '<p class="muted">Words will appear here as the teacher talks…</p>';
+}
+V.record = () => {
+  if (REC.saving) {
+    const cls = S.settings.schedule.slice().sort((a, b) => toMin(a.time) - toMin(b.time));
+    const guess = REC.classHint || (nowNext().now && nowNext().now.id) || '';
+    if (!REC.pickClass) REC.pickClass = guess;
+    return `<div class="card" style="max-width:760px;width:100%;align-self:center;gap:14px">
+      <h1 class="title">Which class was this?</h1>
+      <div class="sub">${REC.chunks.length} lines · ${fmtDur(REC.elapsed)}</div>
+      <div class="row wrap" style="gap:8px">${cls.map((c) => `<button class="chipbtn ${REC.pickClass === c.id ? 'on' : ''}" data-a="rec-pick" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chipbtn ${REC.pickClass === '' ? 'on' : ''}" data-a="rec-pick" data-id="">No class / other</button></div>
+      <label class="f">Title<input type="text" id="rectitle" value="${esc((cls.find((c) => c.id === REC.pickClass) || { name: 'Class' }).name + ' – ' + new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}"></label>
+      <div class="row" style="gap:10px"><button class="btn green" style="min-height:60px;font-size:18px" data-a="rec-save">Save and make summary</button><button class="btn ghost" data-a="rec-back">Keep recording</button><button class="btn ghost" data-a="rec-discard" style="margin-left:auto">Delete it</button></div>
+    </div>`;
+  }
+  const has = REC.chunks.length || REC.partial;
+  return `<div class="row between wrap" style="gap:12px"><div><div class="sub">The tablet writes down what the teacher says</div><h1 class="title">Record class</h1></div>
+      <div class="row" style="gap:10px;align-items:center"><span class="recdot ${REC.running ? 'on' : ''}"></span><span class="big-num" style="font-size:34px" id="rectime">${fmtDur(REC.elapsed + (REC.running ? Date.now() - REC.start : 0))}</span><span class="sub" id="reccount">${REC.chunks.length} lines</span></div></div>
+    ${REC.err ? `<div class="focusmsg"><span><b style="font-size:16px">${esc(REC.err)}</b></span></div>` : ''}
+    <div class="row wrap" style="gap:12px">
+      ${REC.running ? `<button class="btn" style="min-height:64px;font-size:19px;background:#334155" data-a="rec-pause">Pause</button>` : `<button class="btn" style="min-height:64px;font-size:19px;background:#DC2626" data-a="rec-start">${I(IC.rec, 22)} ${has ? 'Resume' : 'Start recording'}</button>`}
+      <button class="btn" style="min-height:64px;font-size:19px;background:#F59E0B;color:#422006" data-a="rec-important">${I(IC.starf, 22)} Important!</button>
+      <button class="btn green" style="min-height:64px;font-size:19px;margin-left:auto" data-a="rec-stop">Stop &amp; save</button>
+    </div>
+    <div class="card rectx" id="rectx">${recTranscriptHTML()}</div>
+    <div class="small muted">Tip: put the tablet near the teacher, screen on. Tap any line to star it. Tap Important! when the teacher says something important.</div>`;
+};
+let lecSel = null;
+function lectureView(L) {
+  const cls = S.settings.schedule.find((c) => c.id === L.classId);
+  const sec = (title, items, extra) => items.length ? `<div class="card"><h2>${title}</h2><ul class="lec">${items.map((t, i) => `<li>${esc(t)}${extra ? extra(t, i) : ''}</li>`).join('')}</ul></div>` : '';
+  return `<div class="row wrap" style="gap:12px"><button class="iconbtn" aria-label="Back" data-a="lec-close">${I(IC.back)}</button><div><div class="sub">${new Date(L.date).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} · ${fmtDur(L.ms || 0)} · ${L.chunks.length} lines</div><h1 class="title">${esc(L.title)}</h1></div></div>
+    <div class="row wrap" style="gap:8px"><span class="sub">Class:</span>${S.settings.schedule.map((c) => `<button class="chipbtn ${L.classId === c.id ? 'on' : ''}" data-a="lec-class" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chipbtn ${!L.classId ? 'on' : ''}" data-a="lec-class" data-id="">None</button></div>
+    <div class="grid2">
+      <div style="display:flex;flex-direction:column;gap:14px">
+        ${sec('Summary', L.sum.summary) || '<div class="card"><h2>Summary</h2><div class="small muted">Too short to summarize.</div></div>'}
+        <div class="row wrap" style="gap:8px"><button class="btn sm" data-a="lec-note">Save summary to Notes</button>${L.sum.terms.length ? `<button class="btn purple sm" data-a="lec-cards">Make ${L.sum.terms.length} flashcards</button>` : ''}</div>
+        ${sec('Important (⭐ + things like "on the test")', L.sum.important)}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px">
+        ${sec('Possible homework or tests', L.sum.homework, (t, i) => ` <button class="btn soft sm" style="min-height:34px;margin-left:6px" data-a="lec-hw" data-i="${i}">Add as homework</button>`)}
+        ${L.sum.terms.length ? `<div class="card"><h2>Terms it found</h2><div class="cardgrid">${L.sum.terms.map((x) => `<div class="mini"><b>${esc(x.q)}</b><span class="small muted">${esc(x.a)}</span></div>`).join('')}</div></div>` : ''}
+        ${L.sum.topWords.length ? `<div class="card"><h2>Words heard most</h2><div class="row wrap" style="gap:6px">${L.sum.topWords.map((w) => `<span class="chip c-blue">${esc(w)}</span>`).join('')}</div></div>` : ''}
+      </div>
+    </div>
+    <details class="card"><summary style="font-weight:700;cursor:pointer;min-height:36px">Full transcript</summary><div class="rectx" style="max-height:none">${L.chunks.map((c) => `<p class="${c.star ? 'star' : ''}">${c.star ? I(IC.starf, 16) + ' ' : ''}${esc(c.t)}</p>`).join('')}</div></details>
+    <div><button class="btn ghost sm" data-a="lec-del">Delete this recording</button></div>`;
+}
+V.lectures = () => {
+  const L = S.lectures.find((x) => x.id === lecSel);
+  if (L) return lectureView(L);
+  const byClass = (id) => (S.settings.schedule.find((c) => c.id === id) || { name: 'No class' }).name;
+  return `<div class="row between wrap" style="gap:12px"><div><div class="sub">Class recordings with summaries</div><h1 class="title">Recordings</h1></div><a class="recbtn" href="#record">${I(IC.rec, 20)} Record class</a></div>
+    <div class="card"><div class="list">${S.lectures.length ? S.lectures.slice().sort((a, b) => b.date - a.date).map((x) => `<button class="item check" data-a="lec-open" data-id="${x.id}"><span class="n">${esc(x.title)}<br><span class="small muted" style="font-weight:500">${esc(byClass(x.classId))} · ${new Date(x.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${fmtDur(x.ms || 0)}</span></span><span class="chip c-blue">${x.sum.important.length} important</span></button>`).join('') : '<div class="empty">No recordings yet. Tap Record class.</div>'}</div></div>`;
 };
 
 V.homework = () => {
@@ -1019,7 +1160,7 @@ function render() {
   document.body.classList.toggle('fit', (route === 'today' || route === 'calendar') && land);
   document.body.classList.toggle('home', route === 'today');
   const inGame = route === 'learn' && learnState.mode;
-  document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame || route === 'today' || route === 'learn' ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
+  document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame || ['today', 'learn', 'record', 'lectures'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
   if (route === 'today') { paintTimer(); tickClock(); }
   const qf = document.querySelector('#main [data-form=qa]'); if (qf) qaPaint(qf);
 }
@@ -1027,6 +1168,7 @@ function go() {
   const r = (location.hash || '#today').slice(1);
   route = V[r] ? r : 'today'; closeOverlay();
   if (route !== 'learn') { clearInterval(G.h); learnState.mode = null; learnState.deck = null; }
+  if (route !== 'lectures') lecSel = null;
   render(); window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', go);
@@ -1034,6 +1176,7 @@ let rotT; window.addEventListener('resize', () => { clearTimeout(rotT); rotT = s
 
 // ---------- events ----------
 document.addEventListener('click', (e) => {
+  const hint = e.target.closest('[data-cls-hint]'); if (hint) REC.classHint = hint.dataset.clsHint;
   const el = e.target.closest('[data-a]'); if (!el || el.disabled) return;
   const a = el.dataset.a, t = el.dataset.t && S.tasks.find((x) => x.id === el.dataset.t);
   const deck = learnState.deck && deckById(learnState.deck);
@@ -1054,6 +1197,27 @@ document.addEventListener('click', (e) => {
     }
     case 'go-notes': location.hash = '#notes'; break;
     case 'alarms': openAlarms(); break;
+    case 'rec-start': recStart(); break;
+    case 'rec-pause': recPause(); break;
+    case 'rec-important': { if (!REC.chunks.length && !REC.partial) { toast('Nothing to mark yet'); break; } if (REC.partial) { REC.chunks.push({ t: REC.partial, star: true }); REC.partial = ''; } else if (REC.chunks.length) REC.chunks[REC.chunks.length - 1].star = true; toast('Marked important'); const b = document.getElementById('rectx'); if (b) b.innerHTML = recTranscriptHTML(); break; }
+    case 'recstar': { const c = REC.chunks[+el.dataset.i]; if (c) { c.star = !c.star; const b = document.getElementById('rectx'); if (b) b.innerHTML = recTranscriptHTML(); } break; }
+    case 'rec-stop': if (!REC.chunks.length && !REC.partial) { toast('Nothing recorded yet'); break; } if (REC.running) recPause(); REC.saving = true; REC.pickClass = null; render(); break;
+    case 'rec-back': REC.saving = false; render(); break;
+    case 'rec-pick': REC.pickClass = el.dataset.id; { const t = document.getElementById('rectitle'); const c = S.settings.schedule.find((x) => x.id === REC.pickClass); if (t) t.value = (c ? c.name : 'Class') + ' – ' + new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); } el.parentElement.querySelectorAll('.chipbtn').forEach((b) => b.classList.toggle('on', b === el)); break;
+    case 'rec-discard': if (confirmLite(el)) { Object.assign(REC, { chunks: [], partial: '', elapsed: 0, saving: false, classHint: '' }); location.hash = '#today'; } break;
+    case 'rec-save': {
+      const L = { id: uid(), title: (document.getElementById('rectitle') || {}).value || 'Class', classId: REC.pickClass || '', date: Date.now(), ms: REC.elapsed, chunks: REC.chunks.slice() };
+      L.sum = summarize(L.chunks); S.lectures.push(L); addPoints(15); save();
+      Object.assign(REC, { chunks: [], partial: '', elapsed: 0, saving: false, classHint: '' });
+      lecSel = L.id; toast('Saved with a summary. +15 pts'); location.hash = '#lectures'; break;
+    }
+    case 'lec-open': lecSel = el.dataset.id; if (location.hash !== '#lectures') location.hash = '#lectures'; else render(); break;
+    case 'lec-close': lecSel = null; render(); break;
+    case 'lec-class': { const L = S.lectures.find((x) => x.id === lecSel); L.classId = el.dataset.id; save(); render(); break; }
+    case 'lec-del': if (confirmLite(el)) { S.lectures = S.lectures.filter((x) => x.id !== lecSel); lecSel = null; save(); render(); } break;
+    case 'lec-note': { const L = S.lectures.find((x) => x.id === lecSel); const n = { id: uid(), title: L.title, text: 'Summary:\n' + L.sum.summary.map((t) => '- ' + t).join('\n') + (L.sum.important.length ? '\n\nImportant:\n' + L.sum.important.map((t) => '- ' + t).join('\n') : '') + (L.sum.terms.length ? '\n\nTerms:\n' + L.sum.terms.map((t) => t.q + ' - ' + t.a).join('\n') : ''), updated: Date.now() }; S.notes.push(n); noteSel = n.id; save(); toast('Saved to Notes'); location.hash = '#notes'; break; }
+    case 'lec-cards': { const L = S.lectures.find((x) => x.id === lecSel); const d = { id: uid(), name: L.title, cards: L.sum.terms.map((t) => ({ id: uid(), q: t.q, a: t.a, box: 1, right: 0, missed: 0 })), best: { match: 0, speed: 0 } }; S.decks.push(d); lastDeck = d.id; save(); toast(d.cards.length + ' flashcards made'); learnState.deck = d.id; location.hash = '#learn'; break; }
+    case 'lec-hw': { const L = S.lectures.find((x) => x.id === lecSel); const c = S.settings.schedule.find((x) => x.id === L.classId); openAddHW(c ? c.name : ''); const i = document.querySelector('.overlay [data-qa-text]'); if (i) { i.value = L.sum.homework[+el.dataset.i].slice(0, 120); qaParse(i); } break; }
     case 'navmore': { const MAIN = ['today', 'calendar', 'homework', 'learn'];
       showOverlay(`<div class="row between"><h2 class="title">More</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
         <div class="moregrid">${NAV.filter(([k]) => !MAIN.includes(k)).map(([k, n, ic]) => `<a href="#${k}" class="moretile ${route === k ? 'on' : ''}" data-a="ovl-close">${I(ic, 30)}<span>${n}</span></a>`).join('')}</div>`); break; }

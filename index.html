@@ -173,6 +173,7 @@ body.fit .bigbtn,.bigbtn{align-self:stretch;min-height:62px;font-size:21px;font-
 .clockpick button{border:0;background:transparent;border-radius:999px;min-height:36px;padding:0 12px;font-weight:700;font-size:13px;color:var(--muted)}
 .clockpick button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(15,23,42,.15)}
 .analog{width:min(260px,38vh);height:min(260px,38vh)}
+.analog.modern{filter:drop-shadow(0 10px 22px rgba(23,37,84,.16))}
 .wc-words{font-size:clamp(26px,5.5vh,40px);font-weight:800;text-align:center;line-height:1.15;padding:0 6px}
 .wc-small{font-size:18px;font-weight:700;color:var(--muted)}
 .clsgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
@@ -246,6 +247,13 @@ body.fit .bigbtn,.bigbtn{align-self:stretch;min-height:62px;font-size:21px;font-
  body.home .topbar .pill{padding:4px 9px;font-size:12px}
  body.home .minibar{width:50px}
 }
+.recbtn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border-radius:999px;background:#DC2626;color:#fff;font-weight:800;font-size:15px;text-decoration:none}
+.recdot{width:16px;height:16px;border-radius:999px;background:#CBD5E1}.recdot.on{background:#DC2626;animation:pulse 1s infinite}
+.rectx{flex:1;min-height:200px;max-height:60vh;overflow-y:auto;font-size:18px;line-height:1.55}
+.rectx p{margin:0 0 8px;padding:4px 8px;border-radius:8px;cursor:pointer}
+.rectx p.star{background:#FEF3C7;color:#78350F;font-weight:600}
+.rectx p.partial{color:var(--muted);font-style:italic}
+ul.lec{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:16px;line-height:1.45}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:14px 22px;border-radius:14px;font-weight:600;z-index:60}
 /* Today screen: fit everything on one tablet screen, no page scrolling */
 @media (min-width:761px){
