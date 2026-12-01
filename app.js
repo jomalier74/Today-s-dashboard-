@@ -104,6 +104,7 @@ const IC = {
   upload: '<path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
   cards: '<rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/>',
   quiz: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/>',
   home: '<path d="M3 11l9-8 9 8v10H3z"/><path d="M9 21v-6h6v6"/>',
   today: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/>',
   hw: '<path d="M4 4h12l4 4v12H4z"/><path d="M8 12h8M8 16h6"/>',
@@ -318,12 +319,14 @@ function timerTotal() { return (T.mode === 'focus' ? S.settings.sprintMin : S.se
 function timerLeft() { if (T.left == null) T.left = timerTotal(); return T.running ? Math.max(0, Math.round((T.endAt - Date.now()) / 1000)) : T.left; }
 function timerStart() {
   Sound.ensure();
+  const wasIdle = route === 'today' && timerIdle();
   T.endAt = Date.now() + timerLeft() * 1000; T.running = true;
   if (T.mode === 'focus' && Sound.kind !== 'off') Sound.play(Sound.kind);
-  clearInterval(T.h); T.h = setInterval(timerTick, 500); paintTimer();
+  clearInterval(T.h); T.h = setInterval(timerTick, 500);
+  if (wasIdle && !document.querySelector('.overlay')) render(); else paintTimer();
 }
 function timerPause() { T.left = timerLeft(); T.running = false; clearInterval(T.h); Sound.stop(); paintTimer(); }
-function timerReset() { timerPause(); T.mode = 'focus'; T.left = timerTotal(); paintTimer(); }
+function timerReset() { timerPause(); T.mode = 'focus'; T.left = timerTotal(); if (route === 'today') render(); else paintTimer(); }
 function timerTick() {
   const left = timerLeft();
   if (left <= 0) {
@@ -394,6 +397,68 @@ function currentTask() {
 }
 
 const V = {};
+function timerIdle() { return !T.running && T.mode === 'focus' && timerLeft() === timerTotal(); }
+function timeWords(d) {
+  const N = ['twelve', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+  const m = Math.round(d.getMinutes() / 5) * 5; let h = d.getHours() % 12; let nh = (h + 1) % 12;
+  const hw = N[h] || 'twelve', nw = N[nh] || 'twelve';
+  const map = { 0: hw + " o'clock", 5: 'five past ' + hw, 10: 'ten past ' + hw, 15: 'quarter past ' + hw, 20: 'twenty past ' + hw, 25: 'twenty-five past ' + hw, 30: 'half past ' + hw, 35: 'twenty-five to ' + nw, 40: 'twenty to ' + nw, 45: 'quarter to ' + nw, 50: 'ten to ' + nw, 55: 'five to ' + nw, 60: nw + " o'clock" };
+  const part = d.getHours() < 12 ? 'in the morning' : d.getHours() < 17 ? 'in the afternoon' : d.getHours() < 21 ? 'in the evening' : 'at night';
+  return "It's " + map[m] + ' ' + part;
+}
+function clockFace() {
+  const st = S.settings.clockStyle || 'digital';
+  if (st === 'analog') {
+    const ticks = Array.from({ length: 12 }, (_, i) => `<line x1="100" y1="${i % 3 ? 14 : 10}" x2="100" y2="${i % 3 ? 24 : 30}" stroke="${i % 3 ? '#94A3B8' : '#0F172A'}" stroke-width="${i % 3 ? 3 : 6}" stroke-linecap="round" transform="rotate(${i * 30} 100 100)"/>`).join('');
+    return `<svg class="analog" viewBox="0 0 200 200" role="img" aria-label="${wallTime()}" id="analog"><circle cx="100" cy="100" r="96" fill="#fff" stroke="#172554" stroke-width="6"/>${ticks}
+      <line id="hh" x1="100" y1="100" x2="100" y2="52" stroke="#0F172A" stroke-width="9" stroke-linecap="round"/>
+      <line id="mh" x1="100" y1="100" x2="100" y2="30" stroke="#2563EB" stroke-width="6" stroke-linecap="round"/>
+      <line id="sh" x1="100" y1="112" x2="100" y2="24" stroke="#EA580C" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="100" cy="100" r="7" fill="#0F172A"/></svg>`;
+  }
+  if (st === 'words') return `<div class="wc-words" id="wcwords">${timeWords(new Date())}</div><div class="wc-small" id="wctime">${wallTime()}</div>`;
+  return `<div class="wc-time" id="wcdig">${digHTML()}</div>`;
+}
+function tickClock() {
+  const d = new Date();
+  const w = document.getElementById('wctime'); if (w) w.textContent = wallTime();
+  const dg = document.getElementById('wcdig'); if (dg) dg.innerHTML = digHTML();
+  const ww = document.getElementById('wcwords'); if (ww) ww.textContent = timeWords(d);
+  const a = document.getElementById('analog');
+  if (a) {
+    const s2 = d.getSeconds(), m = d.getMinutes() + s2 / 60, h = (d.getHours() % 12) + m / 60;
+    a.querySelector('#hh').setAttribute('transform', `rotate(${h * 30} 100 100)`);
+    a.querySelector('#mh').setAttribute('transform', `rotate(${m * 6} 100 100)`);
+    a.querySelector('#sh').setAttribute('transform', `rotate(${s2 * 6} 100 100)`);
+    a.setAttribute('aria-label', wallTime());
+  }
+}
+function digHTML() { const t = wallTime(), m = t.match(/^(.*?)\s*([AaPp]\.?\s?[Mm]\.?)$/); return m ? `${m[1]}<span class="ampm">${m[2]}</span>` : t; }
+function wallTime() { return new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
+function nextAlarmText() {
+  const now = new Date(), cand = [];
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(now); d.setDate(now.getDate() + i); const wd = d.getDay();
+    [['Wake up', S.settings.wake, wd >= 1 && wd <= 5], ['Study time', S.settings.study, wd >= 1 && wd <= 4]].forEach(([n, t, on]) => {
+      if (!on || !t) return; const [h, m] = t.split(':').map(Number); const at = new Date(d); at.setHours(h, m, 0, 0);
+      if (at > now) cand.push({ at, n });
+    });
+    if (cand.length) break;
+  }
+  if (!cand.length) return 'No alarms set';
+  const c = cand.sort((a, b) => a.at - b.at)[0];
+  const day = dstr(c.at) === todayStr() ? 'today' : (dstr(c.at) === addDays(1) ? 'tomorrow' : c.at.toLocaleDateString(undefined, { weekday: 'long' }));
+  return 'Next alarm: <b>' + c.n + '</b> ' + day + ' ' + c.at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+function openAlarms() {
+  const s = S.settings;
+  showOverlay(`<div class="row between"><h2 class="title">Alarms</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
+    <div class="row" style="gap:12px"><label class="f" style="flex:1">Wake up (Mon–Fri)<input type="time" data-set="wake" value="${s.wake}" style="font-size:22px;min-height:60px"></label>
+    <label class="f" style="flex:1">Study time (Mon–Thu)<input type="time" data-set="study" value="${s.study}" style="font-size:22px;min-height:60px"></label></div>
+    ${window.Android ? `<button class="btn green" style="min-height:60px;font-size:18px" data-a="setalarms">Put these alarms in the Clock app</button>
+    <div class="small muted">They ring even when this app is closed. If you change a time, tap again and delete the old alarm in the Clock app.</div>`
+    : '<div class="small muted">Set the same times in the Clock app on your device so they ring when this app is closed.</div>'}`);
+}
 function upcomingToday() {
   const n = nowMin(), d = todayStr(), out = [];
   classesOn(d).forEach((c) => { if (toMin(c.time) > n) out.push({ m: toMin(c.time), label: c.name }); });
@@ -445,7 +510,14 @@ V.today = () => {
       <span class="pill" style="background:#EEF2FF;color:#3730A3">${I(IC.star, 18)} ${S.points || 0} pts</span>
     </div></div>
   <div class="homegrid">
-    <div class="card timercard">
+    ${timerIdle() ? `<div class="card timercard">
+      <div class="row between" style="align-self:stretch"><span class="lbl" style="color:#1D4ED8">CLOCK</span>
+        <span class="clockpick" role="group" aria-label="Clock style">${[['digital', 'Digital'], ['analog', 'Analog'], ['words', 'Words']].map(([k, n]) => `<button class="${(S.settings.clockStyle || 'digital') === k ? 'on' : ''}" aria-pressed="${(S.settings.clockStyle || 'digital') === k}" data-a="clockstyle" data-v="${k}">${n}</button>`).join('')}</span></div>
+      <div class="wallclock">${clockFace()}<div class="wc-date">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div></div>
+      <button class="nextalarm" data-a="alarms">${I(IC.bell, 22)}<span>${nextAlarmText()}</span></button>
+      <button class="btn bigbtn" id="runbtn" data-a="timer">Start ${S.settings.sprintMin}-min focus sprint</button>
+      <div class="row" style="gap:10px;align-self:stretch"><button class="btn ghost" style="flex:1" data-a="alarms">${I(IC.bell, 18)} Alarms</button><button class="btn park" style="flex:1.4" data-a="park">Park a thought</button></div>
+    </div>` : `<div class="card timercard">
       <div class="row between" style="align-self:stretch"><span class="lbl" style="color:#1D4ED8">FOCUS SPRINT</span><span class="row" style="gap:6px" aria-label="${l.sprints} of ${goal} sprints">${dots}</span></div>
       <div class="ringwrap"><svg viewBox="0 0 240 240" role="img" aria-label="Time left"><circle cx="120" cy="120" r="104" fill="none" stroke="#E2E8F0" stroke-width="18"/><circle id="ring" cx="120" cy="120" r="104" fill="none" stroke="#2563EB" stroke-width="18" stroke-linecap="round" stroke-dasharray="653.45" stroke-dashoffset="0" transform="rotate(-90 120 120)"/></svg>
         <div class="mid"><div class="clock" id="clock">--:--</div><div class="sub" id="modelbl"></div></div></div>
@@ -454,7 +526,7 @@ V.today = () => {
         <label class="soundsel">${I(IC.sound, 18)}<select data-a="sound" aria-label="Focus sound">${[['off', 'Off'], ['rain', 'Rain'], ['pink', 'Soft noise'], ['brown', 'Deep noise'], ['white', 'White noise']].map(([k, n]) => `<option value="${k}" ${Sound.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <button class="btn ghost" style="flex:1" data-a="timer-reset">Reset</button></div>
       <button class="btn park" data-a="park">Distracted? Park the thought</button>
-    </div>
+    </div>`}
     <div class="rightcol">
       <div class="donow">${now}</div>
       <div class="nextline"><span class="lbl" style="color:#475569">NEXT</span>${up.length ? up.map((u, i) => `${i ? '<span class="muted">·</span>' : ''}<span style="${i ? 'color:#475569' : ''}">${m2t(u.m)} ${esc(u.label)}</span>`).join('') : '<span class="muted">Nothing else today</span>'}</div>
@@ -910,7 +982,7 @@ function render() {
   document.body.classList.toggle('home', route === 'today');
   const inGame = route === 'learn' && learnState.mode;
   document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame || route === 'today' || route === 'learn' ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
-  if (route === 'today') paintTimer();
+  if (route === 'today') { paintTimer(); tickClock(); }
   const qf = document.querySelector('#main [data-form=qa]'); if (qf) qaPaint(qf);
 }
 function go() {
@@ -942,6 +1014,8 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'go-notes': location.hash = '#notes'; break;
+    case 'alarms': openAlarms(); break;
+    case 'clockstyle': S.settings.clockStyle = el.dataset.v; save(); render(); break;
     case 'deck-new': showOverlay(`<h2 class="title">New set of flashcards</h2><form data-form="newdeck" style="display:flex;flex-direction:column;gap:12px"><label class="f">Name<span class="row" style="gap:8px"><input type="text" name="name" placeholder="e.g. Spanish ch. 3" required style="font-size:18px">${mic('[name=name]')}</span></label><div class="row" style="gap:10px"><button class="btn purple" type="submit">Create</button><button type="button" class="btn ghost" data-a="ovl-close">Cancel</button></div></form>`); setTimeout(() => { const i = document.querySelector('.overlay [name=name]'); if (i) i.focus(); }, 50); break;
     case 'note-new': { const n = { id: uid(), title: '', text: '', updated: Date.now() }; S.notes.push(n); noteSel = n.id; save(); render(); setTimeout(() => { const i = document.querySelector('[data-form=note] [name=title]'); if (i) i.focus(); }, 50); break; }
     case 'note-open': noteSel = el.dataset.id; render(); break;
@@ -1147,5 +1221,6 @@ resetChecksIfNewDay();
 go();
 setInterval(() => { checkAlarms(); if (route === 'today' && !document.querySelector('.overlay') && !T.running) { const b = document.querySelector('.donow'); if (b) render(); } }, 30000);
 checkAlarms();
+setInterval(tickClock, 1000);
 Sync.start();
 if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.Android) navigator.serviceWorker.register('sw.js').catch(() => {});
