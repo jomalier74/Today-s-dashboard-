@@ -1,0 +1,846 @@
+/* Today — study & routine app. Data lives on the device (localStorage) and can sync through Firebase. */
+'use strict';
+
+// ---------- storage ----------
+const KEY = 'today.v1', SYNC_KEY = 'today.sync.v1';
+const uid = () => Math.random().toString(36).slice(2, 10);
+const pad = (n) => String(n).padStart(2, '0');
+const dstr = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const todayStr = () => dstr(new Date());
+const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return dstr(d); };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function lsGet(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+
+const STEP_TEMPLATES = {
+  test: ['Gather notes and the study guide', 'Make flashcards for key terms', 'Quiz myself (Learn & Play)', 'Redo practice questions', 'Review what I missed'],
+  essay: ['Read the prompt and underline what it asks', 'Brain-dump ideas (5 min)', 'Make a simple outline', 'Write the first draft (ugly is OK)', 'Fix and proofread'],
+  worksheet: ['Get the worksheet out', 'Do the first half', 'Short break', 'Do the second half', 'Check answers and pack it'],
+  project: ['List what the project needs', 'Collect materials or sources', 'Do part 1', 'Do part 2', 'Final check and pack it'],
+  reading: ['Skim headings and pictures', 'Read the first half', 'Write 3 key points', 'Read the second half', 'Write 3 more key points'],
+  other: ['Figure out the first step', 'Do it for one sprint', 'Check it off and pack it']
+};
+
+function defaults() {
+  return {
+    v: 1, updatedAt: 0,
+    settings: {
+      name: '', wake: '06:30', study: '15:45', freeAt: '17:30',
+      sprintMin: 15, breakMin: 5, sprintGoal: 4,
+      schedule: [
+        { time: '07:45', name: 'Homeroom' }, { time: '08:00', name: 'English' }, { time: '09:00', name: 'Biology' },
+        { time: '10:00', name: 'Algebra II' }, { time: '10:50', name: 'Lunch' }, { time: '11:30', name: 'History' },
+        { time: '12:30', name: 'Art' }, { time: '14:30', name: 'School out' }
+      ],
+      freeActivities: ['Pool with friends', 'Hang out / text friends', 'Me time'],
+      morning: ['Out of bed (no snooze!)', 'Shower and get dressed', 'Eat breakfast', 'Meds / water', 'Teeth and hair'],
+      bag: ['Homework in folder', 'Chromebook / laptop charged', 'Charger', 'Pencil case', 'Lunch or money', 'Gym clothes (if gym today)'],
+      messages: [
+        'Studies first. Then it\'s your time.',
+        'Pool and friends will still be there at free time. They\'re more fun with nothing hanging over you.',
+        'Just start the timer. Starting is the hardest part.',
+        'One step at a time. You don\'t have to do it all right now.',
+        'Phone face down. 15 minutes. You\'ve got this.'
+      ]
+    },
+    tasks: [
+      { id: uid(), subject: 'Biology', title: 'Chapter 6 test', type: 'test', due: addDays(1), steps: STEP_TEMPLATES.test.map((t) => ({ t, done: false })) },
+      { id: uid(), subject: 'English', title: 'Essay draft', type: 'essay', due: addDays(2), steps: STEP_TEMPLATES.essay.map((t) => ({ t, done: false })) },
+      { id: uid(), subject: 'History', title: 'Worksheet 4', type: 'worksheet', due: addDays(4), steps: STEP_TEMPLATES.worksheet.map((t) => ({ t, done: false })) }
+    ],
+    currentTask: null,
+    decks: [{
+      id: uid(), name: 'Bio: cell parts (sample)', best: { match: 0, speed: 0 },
+      cards: [
+        ['Mitochondria', 'Makes energy (ATP) for the cell'], ['Nucleus', 'Holds the cell\'s DNA'],
+        ['Ribosome', 'Makes proteins'], ['Cell membrane', 'Controls what enters and leaves'],
+        ['Chloroplast', 'Does photosynthesis in plant cells'], ['Cell wall', 'Stiff layer that supports plant cells'],
+        ['Vacuole', 'Stores water and nutrients'], ['Cytoplasm', 'Jelly-like fluid that fills the cell']
+      ].map(([q, a]) => ({ id: uid(), q, a, box: 1, right: 0, missed: 0 }))
+    }],
+    dumps: [],
+    checks: { date: '', morning: {}, bag: {} },
+    log: {},
+    points: 0,
+    alarmsFired: {}
+  };
+}
+
+let S = lsGet(KEY);
+if (!S || S.v !== 1) S = defaults();
+let SYNC = lsGet(SYNC_KEY) || { deviceId: uid(), key: null, status: 'off' };
+lsSet(SYNC_KEY, SYNC);
+
+function save(opts) {
+  S.updatedAt = Date.now();
+  lsSet(KEY, S);
+  if (!(opts && opts.noPush)) Sync.schedulePush();
+}
+function logDay(d) { d = d || todayStr(); if (!S.log[d]) S.log[d] = { minutes: 0, sprints: 0, steps: 0 }; return S.log[d]; }
+function addPoints(n) { S.points = (S.points || 0) + n; }
+function toast(msg) {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
+}
+
+// ---------- icons ----------
+const I = (p, sz) => `<svg width="${sz || 24}" height="${sz || 24}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const IC = {
+  today: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/>',
+  hw: '<path d="M4 4h12l4 4v12H4z"/><path d="M8 12h8M8 16h6"/>',
+  learn: '<path d="M6 4h12v16H6z"/><path d="M9 9h6M9 13h4"/><circle cx="17" cy="17" r="4" fill="currentColor" stroke="none" opacity=".35"/>',
+  dump: '<path d="M12 3a6 6 0 0 0-3 11v3h6v-3a6 6 0 0 0-3-11z"/><path d="M9 21h6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  flame: '<path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-3 2-4 2-7 2 1 3 3 3 5 1-1 1-3 0-9z"/>',
+  star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  sound: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'
+};
+const mic = (sel) => `<button type="button" class="iconbtn mic" aria-label="Say it instead of typing" data-a="mic" data-target="${sel}">${I(IC.mic, 24)}</button>`;
+
+// ---------- easy homework entry: "bio test friday" ----------
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const QA = { subject: '', type: 'other', due: '', manual: {}, title: '' };
+function classList() {
+  const names = S.settings.schedule.map((p) => p.name.trim()).filter((n) => n && !/homeroom|lunch|school out|break|recess|advisory/i.test(n));
+  return [...new Set(names)];
+}
+function dueFromText(t) {
+  const now = new Date();
+  if (/\b(today|tonight)\b/.test(t)) return addDays(0);
+  if (/\b(tomorrow|tmrw|tmr|tomorow)\b/.test(t)) return addDays(1);
+  if (/\bnext week\b/.test(t)) return addDays(7);
+  const m = t.match(/\b(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)[a-z]*\b/);
+  if (m) { const want = DAYS.indexOf(m[1].slice(0, 3)); let diff = (want - now.getDay() + 7) % 7; if (diff === 0) diff = 7; return addDays(diff); }
+  const d = t.match(/\b(\d{1,2})\/(\d{1,2})\b/);
+  if (d) { const dt = new Date(now.getFullYear(), +d[1] - 1, +d[2]); if (dt < new Date(dstr(now) + 'T00:00')) dt.setFullYear(dt.getFullYear() + 1); return dstr(dt); }
+  return '';
+}
+function typeFromText(t) {
+  if (/\b(test|exam|quiz|final|midterm)\b/.test(t)) return 'test';
+  if (/\b(project|poster|presentation|lab|model|slides)\b/.test(t)) return 'project';
+  if (/\b(essay|paper|write|writing|report|paragraph|journal)\b/.test(t)) return 'essay';
+  if (/\b(read|reading|chapter|ch|novel|book)\b/.test(t)) return 'reading';
+  if (/\b(worksheet|sheet|problems|questions|homework|hw|packet|pages?|p\d+)\b/.test(t)) return 'worksheet';
+  return '';
+}
+function subjectFromText(t) {
+  const classes = classList();
+  const alias = { math: /algebra|geometry|calc|math|trig|stat/i, sci: /bio|chem|physic|science/i, eng: /english|lit|language arts|ela/i, hist: /history|social|gov|civics/i, span: /spanish/i, french: /french/i, pe: /\bpe\b|gym|physical/i };
+  for (const c of classes) {
+    const lc = c.toLowerCase();
+    if (t.includes(lc)) return c;
+    const words = t.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+    if (words.some((w) => lc.startsWith(w) || lc.split(/\s+/).some((p) => p.startsWith(w)))) return c;
+  }
+  for (const [word, re] of Object.entries(alias)) {
+    if (new RegExp('\\b' + word).test(t)) { const c = classes.find((x) => re.test(x)); if (c) return c; }
+  }
+  return '';
+}
+function cleanTitle(raw) {
+  let s = raw.replace(/\b(due\s+)?(today|tonight|tomorrow|tmrw|tmr|next week|on\s+)?\s*\b(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)[a-z]*\b/gi, ' ')
+    .replace(/\b(due\s+)?(today|tonight|tomorrow|tmrw|tmr|next week)\b/gi, ' ').replace(/\b(due\s+)?\d{1,2}\/\d{1,2}\b/g, ' ').replace(/\bdue\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : raw.trim();
+}
+function qaReset() { QA.subject = ''; QA.type = 'other'; QA.due = addDays(1); QA.manual = {}; QA.title = ''; }
+qaReset();
+function qaParse(input) {
+  const raw = input.value, t = raw.toLowerCase();
+  QA.title = cleanTitle(raw);
+  if (!QA.manual.subject) QA.subject = subjectFromText(t);
+  if (!QA.manual.type) QA.type = typeFromText(t) || 'other';
+  if (!QA.manual.due) QA.due = dueFromText(t) || addDays(1);
+  qaPaint(input.closest('form'));
+}
+function qaPaint(form) {
+  if (!form) return;
+  form.querySelectorAll('[data-a=qa-pick]').forEach((b) => { const on = QA[b.dataset.g] === b.dataset.v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const dd = form.querySelector('[data-qa-date]'); if (dd) dd.value = QA.due;
+  const sum = form.querySelector('[data-qa-sum]');
+  if (sum) sum.innerHTML = QA.title ? `Adding: <b>${esc((QA.subject ? QA.subject + ': ' : '') + QA.title)}</b>, due ${esc(new Date(QA.due + 'T00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))}` : '';
+}
+function quickAddHTML() {
+  const chip = (g, v, label) => `<button type="button" class="chipbtn ${QA[g] === v ? 'on' : ''}" aria-pressed="${QA[g] === v}" data-a="qa-pick" data-g="${g}" data-v="${esc(v)}">${esc(label)}</button>`;
+  const dueChips = [[0, 'Today'], [1, 'Tomorrow']];
+  for (let i = 2; i <= 6; i++) { const d = new Date(); d.setDate(d.getDate() + i); dueChips.push([i, d.toLocaleDateString(undefined, { weekday: 'short' })]); }
+  dueChips.push([7, 'Next week']);
+  return `<form data-form="qa" style="display:flex;flex-direction:column;gap:14px">
+    <label class="f" style="font-size:16px;color:var(--ink)">What's the homework?
+      <span class="row" style="gap:8px"><input type="text" name="qtext" data-qa-text placeholder='Type or say it: "bio test friday"' autocomplete="off" enterkeyhint="done" required style="font-size:20px;min-height:56px">${mic('[data-qa-text]')}</span></label>
+    <div class="f">Class <span class="row wrap" style="gap:8px">${classList().map((c) => chip('subject', c, c)).join('')}${chip('subject', 'Other', 'Other')}</span></div>
+    <div class="f">Type <span class="row wrap" style="gap:8px">${[['test', 'Test / quiz'], ['worksheet', 'Worksheet'], ['essay', 'Writing'], ['reading', 'Reading'], ['project', 'Project'], ['other', 'Other']].map(([k, n]) => chip('type', k, n)).join('')}</span></div>
+    <div class="f">Due <span class="row wrap" style="gap:8px">${dueChips.map(([n, l]) => chip('due', addDays(n), l)).join('')}<input type="date" data-qa-date value="${QA.due}" aria-label="Other date" style="width:auto;min-height:44px"></span></div>
+    <div class="small" data-qa-sum></div>
+    <button class="btn" type="submit" style="min-height:60px;font-size:19px">Add it</button>
+  </form>`;
+}
+function openAddMenu() {
+  showOverlay(`<div class="row between"><h2 class="title">Add something</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <button class="mode" style="background:#2563EB;min-height:88px" data-a="add-hw"><b>Homework</b><span>"bio test friday"</span></button>
+      <button class="mode" style="background:#7C3AED;min-height:88px" data-a="add-card"><b>Flashcards</b><span>Front, Enter, back, Enter. Repeat.</span></button>
+      <button class="mode" style="background:#D97706;min-height:88px" data-a="park"><b>Park a thought</b><span>Get it out of your head for later</span></button>
+    </div>`);
+}
+function openAddHW() {
+  qaReset();
+  showOverlay(`<div class="row between"><h2 class="title">Add homework</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>${quickAddHTML()}`);
+  document.querySelector('.overlay .card').style.maxWidth = '720px';
+  setTimeout(() => { const i = document.querySelector('.overlay [data-qa-text]'); if (i) i.focus(); }, 50);
+}
+let lastDeck = null;
+function openAddCard() {
+  const d = deckById(lastDeck) || S.decks[S.decks.length - 1];
+  lastDeck = d ? d.id : null;
+  showOverlay(`<div class="row between"><h2 class="title">Add flashcards</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
+    <form data-form="addcard" data-ovl="1" style="display:flex;flex-direction:column;gap:12px">
+      <div class="f">Which set? <span class="row wrap" style="gap:8px">${S.decks.map((x) => `<button type="button" class="chipbtn ${x.id === lastDeck ? 'on' : ''}" data-a="pickdeck" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</span>
+        <input type="text" name="newdeck" placeholder="…or name a new set (e.g. Spanish ch. 3)"></div>
+      <label class="f">Front<span class="row" style="gap:8px"><input type="text" name="q" autocomplete="off" enterkeyhint="next" required>${mic('[name=q]')}</span></label>
+      <label class="f">Back<span class="row" style="gap:8px"><input type="text" name="a" autocomplete="off" enterkeyhint="done" required>${mic('[name=a]')}</span></label>
+      <button class="btn" type="submit">Add card</button>
+      <div class="small muted" data-cardcount></div>
+    </form>`);
+  setTimeout(() => { const i = document.querySelector('.overlay [name=q]'); if (i) i.focus(); }, 50);
+}
+const check = (on) => `<span class="box">${on ? I(IC.check, 18).replace('currentColor', '#fff') : ''}</span>`;
+
+// ---------- time helpers ----------
+const toMin = (hhmm) => { const [h, m] = String(hhmm || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+const fmt12 = (hhmm) => { let [h, m] = hhmm.split(':').map(Number); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return h + ':' + pad(m) + ' ' + ap; };
+const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const isWeekend = () => [0, 6].includes(new Date().getDay());
+function dueChip(due) {
+  const diff = Math.round((new Date(due + 'T00:00') - new Date(todayStr() + 'T00:00')) / 864e5);
+  if (diff < 0) return '<span class="chip c-red">Late</span>';
+  if (diff === 0) return '<span class="chip c-red">Today</span>';
+  if (diff === 1) return '<span class="chip c-orange">Tomorrow</span>';
+  const name = new Date(due + 'T00:00').toLocaleDateString(undefined, { weekday: 'short' });
+  if (diff <= 3) return `<span class="chip c-yellow">${name}</span>`;
+  if (diff <= 7) return `<span class="chip c-blue">${name}</span>`;
+  return `<span class="chip c-gray">${new Date(due + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>`;
+}
+function nowNext() {
+  const sched = [...S.settings.schedule].sort((a, b) => toMin(a.time) - toMin(b.time));
+  const n = nowMin();
+  if (isWeekend() || !sched.length) return { now: null, next: null, idx: -1 };
+  for (let i = 0; i < sched.length; i++) {
+    const start = toMin(sched[i].time), end = i + 1 < sched.length ? toMin(sched[i + 1].time) : start + 50;
+    if (n >= start && n < end) return { now: sched[i], start, end, next: sched[i + 1] || null, idx: i, sched };
+    if (n < start) return { now: null, next: sched[i], idx: -1, sched };
+  }
+  return { now: null, next: null, idx: -1, sched, after: true };
+}
+function streak() {
+  let c = 0; const d = new Date();
+  if (!(S.log[dstr(d)] && S.log[dstr(d)].sprints)) d.setDate(d.getDate() - 1);
+  while (S.log[dstr(d)] && S.log[dstr(d)].sprints > 0) { c++; d.setDate(d.getDate() - 1); }
+  return c;
+}
+function resetChecksIfNewDay() {
+  if (S.checks.date !== todayStr()) { S.checks = { date: todayStr(), morning: {}, bag: {} }; save({ noPush: true }); }
+}
+
+// ---------- focus sounds (generated, works offline) ----------
+const Sound = {
+  ctx: null, node: null, gain: null, kind: 'off', vol: 0.4,
+  ensure() { if (!this.ctx) { const C = window.AudioContext || window.webkitAudioContext; if (C) this.ctx = new C(); } return this.ctx; },
+  play(kind) {
+    this.stop(); this.kind = kind; if (kind === 'off') return;
+    const ctx = this.ensure(); if (!ctx) return; ctx.resume();
+    const len = ctx.sampleRate * 4, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+    let last = 0, b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      if (kind === 'white') d[i] = w * 0.35;
+      else if (kind === 'brown') { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.2; }
+      else { b0 = 0.99765 * b0 + w * 0.099; b1 = 0.963 * b1 + w * 0.2965; b2 = 0.57 * b2 + w * 1.0527; d[i] = (b0 + b1 + b2 + w * 0.1848) * 0.11; }
+    }
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    this.gain = ctx.createGain(); this.gain.gain.value = this.vol;
+    let out = src;
+    if (kind === 'rain') { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1400; src.connect(f); out = f; }
+    out.connect(this.gain).connect(ctx.destination); src.start(); this.node = src;
+  },
+  stop() { if (this.node) { try { this.node.stop(); } catch (e) {} this.node = null; } },
+  setVol(v) { this.vol = v; if (this.gain) this.gain.gain.value = v; },
+  chime(times) {
+    const ctx = this.ensure(); if (!ctx) return; ctx.resume();
+    for (let k = 0; k < (times || 2); k++) {
+      [660, 880].forEach((f, j) => {
+        const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + k * 0.7 + j * 0.18;
+        o.frequency.value = f; o.type = 'sine'; g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.4, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+        o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.65);
+      });
+    }
+  }
+};
+
+// ---------- focus timer ----------
+const T = { mode: 'focus', left: null, running: false, endAt: 0, h: null };
+function timerTotal() { return (T.mode === 'focus' ? S.settings.sprintMin : S.settings.breakMin) * 60; }
+function timerLeft() { if (T.left == null) T.left = timerTotal(); return T.running ? Math.max(0, Math.round((T.endAt - Date.now()) / 1000)) : T.left; }
+function timerStart() {
+  Sound.ensure();
+  T.endAt = Date.now() + timerLeft() * 1000; T.running = true;
+  if (T.mode === 'focus' && Sound.kind !== 'off') Sound.play(Sound.kind);
+  clearInterval(T.h); T.h = setInterval(timerTick, 500); paintTimer();
+}
+function timerPause() { T.left = timerLeft(); T.running = false; clearInterval(T.h); Sound.stop(); paintTimer(); }
+function timerReset() { timerPause(); T.mode = 'focus'; T.left = timerTotal(); paintTimer(); }
+function timerTick() {
+  const left = timerLeft();
+  if (left <= 0) {
+    clearInterval(T.h); T.running = false; Sound.stop(); Sound.chime(3);
+    if (T.mode === 'focus') {
+      const l = logDay(); l.sprints++; l.minutes += S.settings.sprintMin; addPoints(10); save();
+      T.mode = 'break'; T.left = timerTotal();
+      showOverlay(`<h2 class="title">Sprint done! +10 pts</h2><p class="sub">Take a ${S.settings.breakMin}-minute break. Stand up, stretch, get water.</p><div class="row"><button class="btn green" data-a="ovl-break">Start break</button><button class="btn ghost" data-a="ovl-close">Later</button></div>`);
+    } else {
+      T.mode = 'focus'; T.left = timerTotal();
+      showOverlay(`<h2 class="title">Break's over</h2><p class="sub">${esc(pickMsg())}</p><div class="row"><button class="btn" data-a="ovl-sprint">Start next sprint</button><button class="btn ghost" data-a="ovl-close">Not yet</button></div>`);
+    }
+    render(); return;
+  }
+  paintTimer();
+}
+function paintTimer() {
+  const left = timerLeft(), tot = timerTotal();
+  const c = document.getElementById('clock'); if (!c) return;
+  c.textContent = pad(Math.floor(left / 60)) + ':' + pad(left % 60);
+  const r = document.getElementById('ring'); if (r) { r.setAttribute('stroke-dashoffset', String(653.45 * (1 - left / tot))); r.setAttribute('stroke', T.mode === 'focus' ? '#2563EB' : '#16A34A'); }
+  const b = document.getElementById('runbtn'); if (b) b.textContent = T.running ? 'Pause' : (left < tot ? 'Resume' : (T.mode === 'focus' ? 'Start sprint' : 'Start break'));
+  const m = document.getElementById('modelbl'); if (m) m.textContent = T.mode === 'focus' ? 'then a ' + S.settings.breakMin + '-min break' : 'break time';
+}
+function pickMsg() { const m = S.settings.messages; return m[Math.floor(Math.random() * m.length)] || ''; }
+
+// ---------- overlay ----------
+function showOverlay(html) { document.getElementById('layer').innerHTML = `<div class="overlay"><div class="card">${html}</div></div>`; }
+function closeOverlay() { document.getElementById('layer').innerHTML = ''; }
+
+// ---------- in-app alarms (when the app is open) ----------
+function checkAlarms() {
+  const now = new Date(), hm = pad(now.getHours()) + ':' + pad(now.getMinutes()), d = todayStr();
+  const wd = now.getDay();
+  const list = [
+    { k: 'wake', time: S.settings.wake, on: wd >= 1 && wd <= 5, title: 'Good morning!', msg: 'Up and at it. Breakfast, then bag check.', go: 'morning' },
+    { k: 'study', time: S.settings.study, on: wd >= 1 && wd <= 4, title: 'Study time', msg: 'Phone down, timer on. Free time at ' + fmt12(S.settings.freeAt) + '.', go: 'today' }
+  ];
+  list.forEach((a) => {
+    const id = d + a.k;
+    if (a.on && a.time === hm && !S.alarmsFired[id]) {
+      S.alarmsFired = { [id]: true }; save({ noPush: true }); Sound.chime(4);
+      showOverlay(`<h2 class="title">${a.title}</h2><p class="sub" style="font-size:18px">${esc(a.msg)}</p><div class="row"><a class="btn" style="display:inline-flex;align-items:center;text-decoration:none" href="#${a.go}" data-a="ovl-close">Let's go</a></div>`);
+    }
+  });
+}
+
+// ---------- views ----------
+let route = 'today';
+const learnState = { deck: null, mode: null };
+const NAV = [['today', 'Today', IC.today], ['homework', 'Homework', IC.hw], ['learn', 'Learn & Play', IC.learn], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
+
+function header(title, sub) {
+  return `<div class="row between wrap"><div><div class="sub">${sub || new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">${title}</h1></div>
+  <div class="row" style="gap:10px"><span class="pill" style="background:#FFF7ED;color:#9A3412">${I(IC.flame, 20)} ${streak()}-day streak</span><span class="pill" style="background:#EEF2FF;color:#3730A3">${I(IC.star, 20)} ${S.points || 0} pts</span></div></div>`;
+}
+function currentTask() {
+  let t = S.tasks.find((x) => x.id === S.currentTask);
+  if (!t) t = [...S.tasks].sort((a, b) => a.due.localeCompare(b.due))[0];
+  return t || null;
+}
+
+const V = {};
+V.today = () => {
+  const nn = nowNext(), l = logDay(), goal = S.settings.sprintGoal, unlocked = l.sprints >= goal;
+  const t = currentTask(), name = S.settings.name ? ', ' + esc(S.settings.name) : '';
+  let nowHtml;
+  if (nn.now) {
+    const pct = Math.min(100, Math.round((nowMin() - nn.start) / (nn.end - nn.start) * 100));
+    nowHtml = `<div style="min-width:240px"><div class="lbl">NOW</div><div class="big">${esc(nn.now.name)}</div><div style="color:#CBD5E1">ends ${fmt12(pad(Math.floor(nn.end / 60)) + ':' + pad(nn.end % 60))}</div></div>
+      <div style="flex:1;min-width:160px"><div class="bar"><i style="width:${pct}%"></i></div><div style="margin-top:8px;font-weight:600">${nn.end - nowMin()} min left</div></div>`;
+  } else {
+    const label = isWeekend() ? 'Weekend' : (nn.after ? 'School\'s done' : 'Before school');
+    nowHtml = `<div style="flex:1"><div class="lbl">NOW</div><div class="big">${label}</div><div style="color:#CBD5E1">Study starts ${fmt12(S.settings.study)} · Free time ${fmt12(S.settings.freeAt)}</div></div>`;
+  }
+  const nextHtml = nn.next ? `<div class="next"><div class="lbl">NEXT</div><div style="font-size:20px;font-weight:700">${esc(nn.next.name)} · ${fmt12(nn.next.time)}</div></div>` : '';
+  const sched = (nn.sched || [...S.settings.schedule].sort((a, b) => toMin(a.time) - toMin(b.time)));
+  const due = [...S.tasks].sort((a, b) => a.due.localeCompare(b.due)).slice(0, 4);
+  const stepsDone = t ? t.steps.filter((s) => s.done).length : 0;
+  return `${header('Hey' + name + ', one thing at a time.')}
+  <div class="focusmsg">${I(IC.target, 34)}<div><b>Studies first. Then it's your time.</b><span>${esc(pickMsg())}</span></div></div>
+  <div class="nowbar">${nowHtml}${nextHtml}</div>
+  <div class="grid3">
+    <div class="card"><h2>Today's schedule</h2><div class="list">${isWeekend() ? '<div class="empty">No school today.</div>' : sched.map((p, i) => `<div class="item ${i === nn.idx ? 'now' : ''}"><span class="t">${fmt12(p.time).replace(' ', '')}</span><span class="n">${esc(p.name)}</span></div>`).join('')}</div></div>
+    <div class="card" style="align-items:stretch">
+      <div class="row between"><h2>Focus sprint</h2><span class="sub">${l.sprints} of ${goal} sprints today</span></div>
+      <div class="sub" style="color:#334155">Working on: <b>${t ? esc(t.subject + ': ' + t.title) : 'pick something in Homework'}</b></div>
+      <div class="ringwrap"><svg width="240" height="240" viewBox="0 0 240 240" role="img" aria-label="Time left"><circle cx="120" cy="120" r="104" fill="none" stroke="#E2E8F0" stroke-width="18"/><circle id="ring" cx="120" cy="120" r="104" fill="none" stroke="#2563EB" stroke-width="18" stroke-linecap="round" stroke-dasharray="653.45" stroke-dashoffset="0" transform="rotate(-90 120 120)"/></svg>
+      <div class="mid"><div class="clock" id="clock">--:--</div><div class="sub" id="modelbl"></div></div></div>
+      <div class="row" style="justify-content:center;gap:12px"><button class="btn" id="runbtn" data-a="timer" style="min-width:160px">Start</button><button class="btn ghost" data-a="timer-reset">Reset</button></div>
+      <div class="row wrap" style="justify-content:center;gap:10px">
+        <span style="display:inline-flex;align-items:center;gap:6px" class="sub">${I(IC.sound, 20)} Sound</span>
+        <select data-a="sound" aria-label="Focus sound" style="width:auto">${[['off', 'Off'], ['rain', 'Rain'], ['pink', 'Soft noise'], ['brown', 'Deep noise'], ['white', 'White noise']].map(([k, n]) => `<option value="${k}" ${Sound.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <input type="range" min="0" max="1" step="0.05" value="${Sound.vol}" data-a="vol" aria-label="Volume" style="width:120px">
+        <button class="btn soft sm" data-a="park">Distracted? Park it</button>
+      </div>
+    </div>
+    <div class="c3" style="display:flex;flex-direction:column;gap:18px">
+      <div class="card"><div class="row between"><h2>${t ? esc(t.title) : 'No homework yet'}</h2><span class="sub">${t ? stepsDone + ' of ' + t.steps.length : ''}</span></div>
+        <div class="list">${t ? t.steps.map((s, i) => `<button class="item check ${s.done ? 'done' : ''}" data-a="step" data-t="${t.id}" data-i="${i}">${check(s.done)}<span class="n">${esc(s.t)}</span></button>`).join('') : '<button class="btn soft" data-a="add-hw">Add homework</button>'}</div></div>
+      <div class="unlock ${unlocked ? 'open' : ''}"><div class="row" style="gap:12px">${I(unlocked ? IC.unlock : IC.lock, 30)}<h2 style="font-size:20px">${unlocked ? 'Free time unlocked!' : 'Free time: locked'}</h2></div>
+        <div>${unlocked ? 'Nice work. Go enjoy it, you earned it.' : 'Finish ' + goal + ' focus sprints to unlock it (' + l.sprints + ' of ' + goal + ').'}</div>
+        <div class="prog"><i style="width:${Math.min(100, l.sprints / goal * 100)}%"></i></div>
+        <div class="list">${S.settings.freeActivities.map((a) => `<div class="item" style="background:#fff">${esc(a)}</div>`).join('')}</div>
+        <div class="small muted">Free time from ${fmt12(S.settings.freeAt)}</div></div>
+      <div class="card"><h2>Due soon</h2><div class="list">${due.length ? due.map((d) => `<div class="row between" style="gap:10px"><span style="font-weight:500">${esc(d.subject)}: ${esc(d.title)}</span>${dueChip(d.due)}</div>`).join('') : '<div class="empty">Nothing due. Nice.</div>'}</div></div>
+    </div>
+  </div>`;
+};
+
+V.homework = () => {
+  const tasks = [...S.tasks].sort((a, b) => a.due.localeCompare(b.due));
+  return `${header('Homework inbox', 'Add it the moment it\'s assigned')}
+  <div class="grid2">
+    <div class="card"><h2>Quick add</h2>${quickAddHTML()}
+      <div class="small muted">It gets split into small steps automatically. You can edit them.</div>
+    </div>
+    <div class="card"><h2>Everything due (${tasks.length})</h2>
+      <div class="list">${tasks.length ? tasks.map((t) => {
+        const dn = t.steps.filter((s) => s.done).length;
+        return `<div class="item" style="flex-direction:column;align-items:stretch;gap:8px">
+          <div class="row between" style="gap:10px"><span class="n">${esc(t.subject)}: ${esc(t.title)}</span>${dueChip(t.due)}</div>
+          <div class="prog"><i style="width:${t.steps.length ? dn / t.steps.length * 100 : 0}%"></i></div>
+          <details><summary class="small muted" style="cursor:pointer;min-height:32px">${dn} of ${t.steps.length} steps · edit steps</summary>
+            <div class="list" style="margin-top:8px">${t.steps.map((s, i) => `<div class="row" style="gap:8px"><button class="item check ${s.done ? 'done' : ''}" style="flex:1" data-a="step" data-t="${t.id}" data-i="${i}">${check(s.done)}<span class="n">${esc(s.t)}</span></button><button class="iconbtn" aria-label="Remove step" data-a="delstep" data-t="${t.id}" data-i="${i}">${I(IC.x, 18)}</button></div>`).join('')}
+            <form class="row" style="gap:8px" data-form="addstep" data-t="${t.id}"><input type="text" name="step" placeholder="Add a step"><button class="iconbtn" aria-label="Add step" type="submit">${I(IC.plus, 18)}</button></form></div></details>
+          <div class="row wrap" style="gap:8px"><button class="btn soft sm" data-a="work" data-t="${t.id}">${S.currentTask === t.id ? 'Working on this' : 'Work on this'}</button><button class="btn green sm" data-a="finish" data-t="${t.id}">Done! Turned in</button><button class="btn ghost sm" data-a="deltask" data-t="${t.id}">Delete</button></div>
+        </div>`;
+      }).join('') : '<div class="empty">Nothing yet. Add your first assignment.</div>'}</div></div>
+  </div>`;
+};
+
+V.dump = () => {
+  const open = S.dumps.filter((d) => !d.done);
+  return `${header('Brain dump', 'Park it so you can get back to work')}
+  <div class="grid2">
+    <form class="card" data-form="dump"><h2>What's pulling your focus?</h2>
+      <span class="row" style="gap:8px;align-items:flex-start"><textarea name="text" enterkeyhint="send" placeholder="Text her back, check the pool game, look up that video..." required></textarea>${mic('textarea[name=text]')}</span>
+      <div class="row wrap" style="gap:8px">${['Text a friend', 'Pool', 'A game', 'Snack', 'Something I forgot'].map((q) => `<button type="button" class="btn ghost sm" data-a="quickdump" data-q="${esc(q)}">${q}</button>`).join('')}</div>
+      <button class="btn" type="submit">Park it for free time</button>
+      <div class="small muted">It's saved, so you don't have to keep remembering it. Check this list at free time.</div>
+    </form>
+    <div class="card"><h2>Parked for later (${open.length})</h2>
+      <div class="list">${S.dumps.length ? S.dumps.slice().reverse().map((d) => `<div class="row" style="gap:8px"><button class="item check ${d.done ? 'done' : ''}" style="flex:1" data-a="dumpdone" data-id="${d.id}">${check(d.done)}<span class="n">${esc(d.text)}</span></button><button class="iconbtn" aria-label="Delete" data-a="dumpdel" data-id="${d.id}">${I(IC.x, 18)}</button></div>`).join('') : '<div class="empty">Nothing parked. Clear head!</div>'}</div>
+      ${S.dumps.some((d) => d.done) ? '<button class="btn ghost sm" data-a="dumpclear">Clear checked items</button>' : ''}</div>
+  </div>`;
+};
+
+V.morning = () => {
+  resetChecksIfNewDay();
+  const block = (key, title, items) => {
+    const n = items.filter((_, i) => S.checks[key][i]).length;
+    return `<div class="card"><div class="row between"><h2>${title}</h2><span class="sub">${n} of ${items.length}</span></div>
+      <div class="prog"><i style="width:${items.length ? n / items.length * 100 : 0}%"></i></div>
+      <div class="list">${items.map((t, i) => `<button class="item check ${S.checks[key][i] ? 'done' : ''}" data-a="mcheck" data-k="${key}" data-i="${i}">${check(S.checks[key][i])}<span class="n">${esc(t)}</span></button>`).join('')}</div>
+      ${n === items.length && items.length ? '<div class="pill" style="background:var(--green-bg);color:#15803D;align-self:flex-start">All set!</div>' : ''}</div>`;
+  };
+  return `${header('Morning launch', 'Wake-up ' + fmt12(S.settings.wake) + ' · resets every day')}
+  <div class="grid2">${block('morning', 'Morning routine', S.settings.morning)}${block('bag', 'Bag check: did I pack it?', S.settings.bag)}</div>`;
+};
+
+V.progress = () => {
+  const days = [];
+  for (let i = 6; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); const k = dstr(d); days.push({ k, label: d.toLocaleDateString(undefined, { weekday: 'short' }), ...(S.log[k] || { minutes: 0, sprints: 0, steps: 0 }) }); }
+  const max = Math.max(60, ...days.map((d) => d.minutes));
+  const tot = days.reduce((a, d) => ({ m: a.m + d.minutes, s: a.s + d.sprints, st: a.st + d.steps }), { m: 0, s: 0, st: 0 });
+  return `${header('Your progress', 'Last 7 days')}
+  <div class="row wrap" style="gap:18px;align-items:stretch">
+    ${[['Study minutes', tot.m], ['Focus sprints', tot.s], ['Steps done', tot.st], ['Day streak', streak()], ['Points', S.points || 0]].map(([n, v]) => `<div class="card" style="flex:1;min-width:150px"><span class="sub">${n}</span><span class="big-num">${v}</span></div>`).join('')}
+  </div>
+  <div class="card"><h2>Study minutes per day</h2>
+    <div class="chartbars">${days.map((d, i) => `<div class="col"><span class="small" style="font-weight:700">${d.minutes || ''}</span><div class="b ${i === 6 ? 'today' : ''}" style="height:${d.minutes / max * 180}px" title="${d.minutes} min"></div><span class="small muted" style="font-weight:600">${i === 6 ? 'Today' : d.label}</span></div>`).join('')}</div>
+    <div class="small muted">Goal: ${S.settings.sprintGoal} sprints (${S.settings.sprintGoal * S.settings.sprintMin} min) a day.</div></div>`;
+};
+
+// ---------- Learn & Play ----------
+const shuffle = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const G = {}; // live game state
+function deckById(id) { return S.decks.find((d) => d.id === id); }
+
+V.learn = () => {
+  const deck = learnState.deck && deckById(learnState.deck);
+  if (deck && learnState.mode) return gameView(deck);
+  if (deck) return deckView(deck);
+  return `${header('Learn & Play', 'Make cards, then learn them or play')}
+  <div class="grid2">
+    <form class="card" data-form="newdeck"><h2>New set of cards</h2>
+      <label class="f">Name<input type="text" name="name" placeholder="e.g. Spanish ch. 3 vocab" required></label>
+      <button class="btn" type="submit">Create</button></form>
+    <div class="card"><h2>Your card sets</h2><div class="list">${S.decks.length ? S.decks.map((d) => `<button class="item check" data-a="opendeck" data-id="${d.id}"><span class="n">${esc(d.name)}</span><span class="chip c-blue">${d.cards.length} cards</span></button>`).join('') : '<div class="empty">No cards yet.</div>'}</div></div>
+  </div>`;
+};
+
+function deckView(d) {
+  const tough = d.cards.filter((c) => c.missed > c.right).length;
+  const modes = [
+    ['learn', 'Learn', 'Flip cards. Missed ones come back.', '#2563EB', 1],
+    ['quiz', 'Quiz', 'Multiple choice, 10 questions.', '#7C3AED', 4],
+    ['match', 'Match game', 'Tap the pairs. Beat your time.', '#0D9488', 3],
+    ['speed', 'Speed round', '60 seconds. Build a combo.', '#EA580C', 4]
+  ];
+  return `<div class="row" style="gap:10px"><button class="iconbtn" aria-label="Back" data-a="closedeck">${I(IC.back)}</button><div><div class="sub">${d.cards.length} cards${tough ? ' · ' + tough + ' tough ones' : ''}</div><h1 class="title">${esc(d.name)}</h1></div></div>
+  <div class="modes">${modes.map(([k, n, s, c, min]) => `<button class="mode" style="background:${d.cards.length < min ? '#94A3B8' : c}" data-a="mode" data-m="${k}" ${d.cards.length < min ? 'disabled' : ''}><b>${n}</b><span>${d.cards.length < min ? 'Needs ' + min + '+ cards' : s}</span></button>`).join('')}</div>
+  <div class="row wrap small muted" style="gap:20px"><span>Best match time: <b>${d.best && d.best.match ? d.best.match + 's' : 'none yet'}</b></span><span>Speed high score: <b>${(d.best && d.best.speed) || 0}</b></span></div>
+  <div class="grid2">
+    <form class="card" data-form="addcard"><h2>Add a card</h2>
+      <label class="f">Front (question or term)<span class="row" style="gap:8px"><input type="text" name="q" autocomplete="off" enterkeyhint="next" required>${mic('[name=q]')}</span></label>
+      <label class="f">Back (answer)<span class="row" style="gap:8px"><input type="text" name="a" autocomplete="off" enterkeyhint="done" required>${mic('[name=a]')}</span></label>
+      <div class="small muted">Tip: type the front, press Enter, type the back, press Enter. Repeat.</div>
+      <button class="btn" type="submit">Add card</button>
+      <details><summary class="small muted" style="cursor:pointer;min-height:32px">Add many at once</summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px"><textarea data-bulk placeholder="One per line:  term - answer"></textarea><button type="button" class="btn soft sm" data-a="bulkadd">Add all</button></div></details>
+    </form>
+    <div class="card"><h2>Cards</h2><div class="list" style="max-height:480px;overflow:auto">${d.cards.map((c) => `<div class="item"><span class="n">${esc(c.q)}<br><span class="small muted" style="font-weight:500">${esc(c.a)}</span></span>${c.missed > c.right ? '<span class="chip c-orange">Tough</span>' : ''}<button class="iconbtn" aria-label="Delete card" data-a="delcard" data-id="${c.id}">${I(IC.x, 18)}</button></div>`).join('') || '<div class="empty">No cards yet.</div>'}</div>
+      <button class="btn ghost sm" data-a="deldeck">Delete this set</button></div>
+  </div>`;
+}
+
+function startGame(d, mode) {
+  learnState.mode = mode;
+  clearInterval(G.h);
+  if (mode === 'learn') {
+    G.queue = d.cards.slice().sort((a, b) => a.box - b.box || b.missed - a.missed).map((c) => c.id);
+    G.flipped = false; G.got = 0; G.again = 0;
+  } else if (mode === 'quiz') {
+    G.qs = shuffle(d.cards).slice(0, Math.min(10, d.cards.length)).map((c) => makeQ(d, c));
+    G.i = 0; G.score = 0; G.answered = null;
+  } else if (mode === 'match') {
+    const pick = shuffle(d.cards).slice(0, Math.min(6, d.cards.length));
+    G.tiles = shuffle(pick.flatMap((c) => [{ id: c.id, side: 'q', text: c.q }, { id: c.id, side: 'a', text: c.a }])).map((t, i) => ({ ...t, k: i }));
+    G.sel = null; G.gone = {}; G.start = Date.now(); G.pairs = pick.length; G.found = 0; G.finished = false;
+    G.h = setInterval(() => { const e = document.getElementById('gtime'); if (e) e.textContent = Math.floor((Date.now() - G.start) / 1000) + 's'; }, 250);
+  } else if (mode === 'speed') {
+    G.score = 0; G.combo = 0; G.endAt = Date.now() + 60000; G.q = makeQ(d, d.cards[Math.floor(Math.random() * d.cards.length)]); G.finished = false; G.flash = null;
+    G.h = setInterval(() => {
+      const left = Math.max(0, Math.ceil((G.endAt - Date.now()) / 1000));
+      const e = document.getElementById('gtime'); if (e) e.textContent = left + 's';
+      if (left <= 0) { clearInterval(G.h); G.finished = true; finishSpeed(d); render(); }
+    }, 250);
+  }
+  render();
+}
+function makeQ(d, c) {
+  const others = shuffle([...new Set(d.cards.filter((x) => x.id !== c.id && x.a !== c.a).map((x) => x.a))]).slice(0, 3);
+  return { id: c.id, q: c.q, a: c.a, opts: shuffle([c.a, ...others]) };
+}
+function mark(d, id, ok) { const c = d.cards.find((x) => x.id === id); if (!c) return; if (ok) { c.right++; c.box = Math.min(5, c.box + 1); } else { c.missed++; c.box = 1; } }
+function finishSpeed(d) { d.best = d.best || {}; G.newBest = G.score > (d.best.speed || 0); if (G.newBest) d.best.speed = G.score; addPoints(G.score); save(); }
+
+function gameView(d) {
+  const top = (title, extra) => `<div class="row between wrap"><div class="row" style="gap:10px"><button class="iconbtn" aria-label="Back to set" data-a="endgame">${I(IC.back)}</button><div><div class="sub">${esc(d.name)}</div><h1 class="title">${title}</h1></div></div>${extra || ''}</div>`;
+  const doneCard = (title, line, again) => `<div class="card" style="align-items:center;text-align:center;padding:40px"><div class="big-num">${title}</div><div class="sub" style="font-size:18px">${line}</div><div class="row" style="gap:12px"><button class="btn" data-a="mode" data-m="${again}">Play again</button><button class="btn ghost" data-a="endgame">Done</button></div></div>`;
+  const m = learnState.mode;
+  if (m === 'learn') {
+    const c = d.cards.find((x) => x.id === G.queue[0]);
+    if (!c) return top('Learn') + doneCard('Set done!', `${G.got} got it · ${G.again} to practice again. +${G.got * 2} pts`, 'learn');
+    return top('Learn', `<span class="sub">${G.queue.length} left</span>`) + `
+      <div style="max-width:720px;width:100%;align-self:center;display:flex;flex-direction:column;gap:16px">
+      <button class="fc ${G.flipped ? 'back' : ''}" data-a="flip">${esc(G.flipped ? c.a : c.q)}</button>
+      <div class="sub" style="text-align:center">${G.flipped ? 'Did you know it?' : 'Think of the answer, then tap the card'}</div>
+      ${G.flipped ? `<div class="row" style="gap:12px"><button class="btn ghost" style="flex:1;min-height:64px" data-a="again">Again</button><button class="btn green" style="flex:1;min-height:64px" data-a="got">Got it</button></div>` : ''}</div>`;
+  }
+  if (m === 'quiz') {
+    const q = G.qs[G.i];
+    if (!q) { return top('Quiz') + doneCard(`${G.score} / ${G.qs.length}`, G.score === G.qs.length ? 'Perfect score! +' + G.score * 3 + ' pts' : 'Missed ones are marked tough. +' + G.score * 3 + ' pts', 'quiz'); }
+    return top('Quiz', `<span class="sub">Question ${G.i + 1} of ${G.qs.length} · Score ${G.score}</span>`) + `
+      <div style="max-width:820px;width:100%;align-self:center;display:flex;flex-direction:column;gap:16px">
+      <div class="fc" style="cursor:default">${esc(q.q)}</div>
+      <div class="opts">${q.opts.map((o, i) => { let cls = ''; if (G.answered != null) { if (o === q.a) cls = 'right'; else if (i === G.answered) cls = 'wrong'; } return `<button class="opt ${cls}" data-a="qpick" data-i="${i}" ${G.answered != null ? 'disabled' : ''}>${esc(o)}</button>`; }).join('')}</div>
+      ${G.answered != null ? '<button class="btn" data-a="qnext">Next</button>' : ''}</div>`;
+  }
+  if (m === 'match') {
+    if (G.finished) return top('Match game') + doneCard(G.time + 's', (G.newBest ? 'New best time! ' : '') + '+15 pts', 'match');
+    return top('Match game', `<span class="pill" style="background:#CCFBF1;color:#115E59" id="gtime">0s</span>`) + `
+      <div class="sub">Tap a term, then its answer. ${G.found} of ${G.pairs} pairs</div>
+      <div class="tiles">${G.tiles.map((t) => `<button class="tile ${t.side === 'a' ? 'a' : ''} ${G.sel === t.k ? 'sel' : ''} ${G.gone[t.k] ? 'gone' : ''}" data-a="tile" data-k="${t.k}">${esc(t.text)}</button>`).join('')}</div>`;
+  }
+  if (m === 'speed') {
+    if (G.finished) return top('Speed round') + doneCard(String(G.score), (G.newBest ? 'New high score! ' : 'Best: ' + d.best.speed + '. ') + '+' + G.score + ' pts', 'speed');
+    const q = G.q;
+    return top('Speed round', `<div class="row" style="gap:10px"><span class="pill" style="background:#FFEDD5;color:#9A3412">Combo x${1 + Math.floor(G.combo / 3)}</span><span class="pill" style="background:#FEF3C7;color:#78350F">Score ${G.score}</span><span class="pill" style="background:#FEE2E2;color:#991B1B" id="gtime">60s</span></div>`) + `
+      <div style="max-width:820px;width:100%;align-self:center;display:flex;flex-direction:column;gap:16px">
+      <div class="fc" style="cursor:default;${G.flash === 'ok' ? 'border-color:#16A34A' : G.flash === 'no' ? 'border-color:#DC2626' : ''}">${esc(q.q)}</div>
+      <div class="opts">${q.opts.map((o, i) => `<button class="opt" data-a="spick" data-i="${i}">${esc(o)}</button>`).join('')}</div></div>`;
+  }
+  return '';
+}
+
+// ---------- settings + sync ----------
+V.settings = () => {
+  const s = S.settings;
+  const listEditor = (key, title, hint) => `<label class="f">${title}<textarea data-list="${key}" style="min-height:140px">${esc(s[key].join('\n'))}</textarea><span class="small">${hint}</span></label>`;
+  return `${header('Settings', 'For you and him')}
+  <div class="grid2">
+    <div class="card"><h2>Basics</h2>
+      <label class="f">His name<input type="text" data-set="name" value="${esc(s.name)}" placeholder="First name"></label>
+      <div class="row" style="gap:12px">
+        <label class="f" style="flex:1">Wake-up alarm<input type="time" data-set="wake" value="${s.wake}"></label>
+        <label class="f" style="flex:1">Study alarm<input type="time" data-set="study" value="${s.study}"></label>
+        <label class="f" style="flex:1">Free time<input type="time" data-set="freeAt" value="${s.freeAt}"></label></div>
+      <div class="row" style="gap:12px">
+        <label class="f" style="flex:1">Sprint (min)<input type="number" min="5" max="60" data-set="sprintMin" value="${s.sprintMin}"></label>
+        <label class="f" style="flex:1">Break (min)<input type="number" min="1" max="30" data-set="breakMin" value="${s.breakMin}"></label>
+        <label class="f" style="flex:1">Sprints to unlock free time<input type="number" min="1" max="12" data-set="sprintGoal" value="${s.sprintGoal}"></label></div>
+      <div class="focusmsg small" style="padding:12px 16px"><span><b style="font-size:15px">Alarms that ring when the app is closed:</b> set the same times in the tablet's <b>Clock</b> app and name them "Wake up: breakfast, then bag check" and "Study time: phone down, timer on". When the app is open, it also chimes and shows a message at these times.</span></div>
+    </div>
+    <div class="card"><h2>School schedule (Mon–Fri)</h2>
+      <div class="list">${s.schedule.map((p, i) => `<div class="row" style="gap:8px"><input type="time" style="width:140px" data-sched="${i}" data-f="time" value="${p.time}"><input type="text" data-sched="${i}" data-f="name" value="${esc(p.name)}"><button class="iconbtn" aria-label="Remove" data-a="delsched" data-i="${i}">${I(IC.x, 18)}</button></div>`).join('')}</div>
+      <button class="btn soft sm" data-a="addsched">Add a period</button></div>
+    <div class="card"><h2>Lists</h2>
+      ${listEditor('freeActivities', 'Free-time activities', 'One per line')}
+      ${listEditor('messages', 'Focus messages', 'One per line. A random one shows each time.')}</div>
+    <div class="card"><h2>Morning</h2>
+      ${listEditor('morning', 'Morning routine', 'One per line')}
+      ${listEditor('bag', 'Bag check', 'One per line')}</div>
+    <div class="card" style="grid-column:1/-1"><h2>Sync with his computer</h2>${syncPanel()}</div>
+    <div class="card"><h2>Data</h2><div class="small muted">Everything is saved on this device${SYNC.key ? ' and synced' : ''}.</div>
+      <button class="btn ghost sm" data-a="resetall">Erase everything and start over</button></div>
+  </div>`;
+};
+
+function syncPanel() {
+  const st = { off: 'Not set up', connecting: 'Connecting…', on: 'Synced', error: 'Problem: ' + (Sync.err || '') }[SYNC.status] || SYNC.status;
+  if (SYNC.key) return `<div class="row wrap" style="gap:12px"><span class="pill" style="background:${SYNC.status === 'on' ? 'var(--green-bg);color:#15803D' : '#F1F5F9;color:var(--muted)'}">${st}</span></div>
+    <label class="f">Sync key (paste this into the app on his other device)<textarea readonly style="min-height:80px;font-family:monospace;font-size:13px">${esc(SYNC.key)}</textarea></label>
+    <div class="row wrap" style="gap:8px"><button class="btn soft sm" data-a="copykey">Copy sync key</button><button class="btn ghost sm" data-a="syncoff">Turn off sync on this device</button></div>`;
+  return `<div class="small muted">Do this once on the first device (step-by-step guide included with the app). Paste the <b>firebaseConfig</b> from Firebase to start a new family sync, or paste a <b>sync key</b> from another device to join it.</div>
+    <textarea data-synin placeholder="Paste firebaseConfig { ... }  or a sync key"></textarea>
+    <button class="btn sm" data-a="syncon">Connect</button>`;
+}
+
+const Sync = {
+  ref: null, err: '', timer: null, applying: false,
+  parseInput(txt) {
+    txt = (txt || '').trim();
+    if (!txt) return null;
+    if (/^[A-Za-z0-9+/=_-]+$/.test(txt) && !txt.includes('apiKey')) {
+      try { const o = JSON.parse(atob(txt.replace(/-/g, '+').replace(/_/g, '/'))); if (o.c && o.k) return o; } catch (e) {}
+      return null;
+    }
+    const cfg = {}; let m; const re = /(\w+)\s*["']?\s*:\s*["']([^"']+)["']/g;
+    while ((m = re.exec(txt))) cfg[m[1]] = m[2];
+    if (!cfg.apiKey || !cfg.projectId) return null;
+    const pick = { apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId, appId: cfg.appId };
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+    return { c: pick, k: code };
+  },
+  keyOf(o) { return btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_'); },
+  loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('offline?')); document.head.appendChild(s); }); },
+  async start() {
+    if (!SYNC.key) return;
+    let o; try { o = JSON.parse(atob(SYNC.key.replace(/-/g, '+').replace(/_/g, '/'))); } catch (e) { return; }
+    SYNC.status = 'connecting'; lsSet(SYNC_KEY, SYNC); if (route === 'settings') render();
+    try {
+      const v = '10.12.2', b = 'https://www.gstatic.com/firebasejs/' + v + '/';
+      if (!window.firebase) { await this.loadScript(b + 'firebase-app-compat.js'); await this.loadScript(b + 'firebase-auth-compat.js'); await this.loadScript(b + 'firebase-firestore-compat.js'); }
+      const app = firebase.apps.length ? firebase.app() : firebase.initializeApp(o.c);
+      await firebase.auth(app).signInAnonymously();
+      this.ref = firebase.firestore(app).collection('families').doc(o.k);
+      let first = true;
+      this.ref.onSnapshot((snap) => {
+        const data = snap.exists ? snap.data() : null;
+        if (!data) { if (first) this.push(); first = false; return; }
+        if (data.from !== SYNC.deviceId && data.updatedAt > (S.updatedAt || 0)) {
+          try { const remote = JSON.parse(data.state); S = remote; S.updatedAt = data.updatedAt; lsSet(KEY, S); if (!learnState.mode) render(); } catch (e) {}
+        } else if (first && (S.updatedAt || 0) > data.updatedAt) this.push();
+        first = false;
+        SYNC.status = 'on'; lsSet(SYNC_KEY, SYNC); if (route === 'settings') render();
+      }, (e) => { this.fail(e); });
+    } catch (e) { this.fail(e); }
+  },
+  fail(e) { this.err = (e && (e.code || e.message)) || 'unknown'; SYNC.status = 'error'; lsSet(SYNC_KEY, SYNC); if (route === 'settings') render(); },
+  schedulePush() { if (!this.ref) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.push(), 1200); },
+  push() { if (!this.ref) return; this.ref.set({ state: JSON.stringify(S), updatedAt: S.updatedAt || Date.now(), from: SYNC.deviceId }).catch((e) => this.fail(e)); }
+};
+
+// ---------- render ----------
+function render() {
+  const nav = document.getElementById('nav');
+  nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('');
+  const inGame = route === 'learn' && learnState.mode;
+  document.getElementById('main').innerHTML = (V[route] || V.today)() + (inGame ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
+  if (route === 'today') paintTimer();
+  const qf = document.querySelector('#main [data-form=qa]'); if (qf) qaPaint(qf);
+}
+function go() {
+  const r = (location.hash || '#today').slice(1);
+  route = V[r] ? r : 'today'; closeOverlay();
+  if (route !== 'learn') { clearInterval(G.h); learnState.mode = null; }
+  render(); window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', go);
+
+// ---------- events ----------
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-a]'); if (!el || el.disabled) return;
+  const a = el.dataset.a, t = el.dataset.t && S.tasks.find((x) => x.id === el.dataset.t);
+  const deck = learnState.deck && deckById(learnState.deck);
+  switch (a) {
+    case 'add-menu': openAddMenu(); break;
+    case 'add-hw': openAddHW(); break;
+    case 'add-card': openAddCard(); break;
+    case 'qa-pick': { QA[el.dataset.g] = el.dataset.v; QA.manual[el.dataset.g] = true; qaPaint(el.closest('form')); break; }
+    case 'pickdeck': { lastDeck = el.dataset.id; el.closest('form').querySelectorAll('[data-a=pickdeck]').forEach((b) => b.classList.toggle('on', b === el)); const nd = el.closest('form').querySelector('[name=newdeck]'); if (nd) nd.value = ''; break; }
+    case 'mic': {
+      const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!R) { toast('Tap the mic on the keyboard instead'); break; }
+      const target = (el.closest('form') || document).querySelector(el.dataset.target); if (!target) break;
+      const rec = new R(); rec.lang = navigator.language || 'en-US'; rec.interimResults = false; rec.maxAlternatives = 1;
+      el.classList.add('rec');
+      rec.onresult = (ev) => { const txt = ev.results[0][0].transcript; target.value = (target.value ? target.value.trim() + ' ' : '') + txt; target.dispatchEvent(new Event('input', { bubbles: true })); target.focus(); };
+      rec.onerror = () => { el.classList.remove('rec'); toast('Didn\'t catch that. Try again.'); };
+      rec.onend = () => el.classList.remove('rec');
+      try { rec.start(); } catch (err) { el.classList.remove('rec'); }
+      break;
+    }
+    case 'timer': T.running ? timerPause() : timerStart(); break;
+    case 'timer-reset': timerReset(); break;
+    case 'park': showOverlay(`<h2 class="title">Park it</h2><p class="sub">Write it down and get back to the sprint. It'll be waiting at free time.</p><form data-form="dump" data-close="1" style="display:flex;flex-direction:column;gap:12px"><textarea name="text" required></textarea><div class="row"><button class="btn" type="submit">Park it</button><button type="button" class="btn ghost" data-a="ovl-close">Cancel</button></div></form>`); setTimeout(() => { const ta = document.querySelector('.overlay textarea'); if (ta) ta.focus(); }, 50); break;
+    case 'ovl-close': closeOverlay(); break;
+    case 'ovl-break': case 'ovl-sprint': closeOverlay(); render(); timerStart(); break;
+    case 'step': { const s = t.steps[+el.dataset.i]; s.done = !s.done; const l = logDay(); if (s.done) { l.steps++; addPoints(5); } else { l.steps = Math.max(0, l.steps - 1); addPoints(-5); } save(); render(); if (s.done && t.steps.every((x) => x.done)) toast('All steps done! Pack it and turn it in.'); break; }
+    case 'delstep': t.steps.splice(+el.dataset.i, 1); save(); render(); break;
+    case 'work': S.currentTask = t.id; save(); toast('Set as your current task'); render(); break;
+    case 'finish': S.tasks = S.tasks.filter((x) => x !== t); if (S.currentTask === t.id) S.currentTask = null; addPoints(20); save(); toast('Turned in! +20 pts'); render(); break;
+    case 'deltask': if (confirmLite(el)) { S.tasks = S.tasks.filter((x) => x !== t); save(); render(); } break;
+    case 'quickdump': { const ta = document.querySelector('[data-form=dump] textarea'); if (ta) { ta.value = el.dataset.q + ': '; ta.focus(); } break; }
+    case 'dumpdone': { const d = S.dumps.find((x) => x.id === el.dataset.id); d.done = !d.done; save(); render(); break; }
+    case 'dumpdel': S.dumps = S.dumps.filter((x) => x.id !== el.dataset.id); save(); render(); break;
+    case 'dumpclear': S.dumps = S.dumps.filter((x) => !x.done); save(); render(); break;
+    case 'mcheck': { resetChecksIfNewDay(); const k = el.dataset.k, i = el.dataset.i; S.checks[k][i] = !S.checks[k][i]; const list = S.settings[k]; if (S.checks[k][i] && list.every((_, j) => S.checks[k][j])) { addPoints(10); toast('All set! +10 pts'); } save(); render(); break; }
+    case 'opendeck': learnState.deck = el.dataset.id; learnState.mode = null; render(); break;
+    case 'closedeck': learnState.deck = null; render(); break;
+    case 'deldeck': if (confirmLite(el)) { S.decks = S.decks.filter((x) => x !== deck); learnState.deck = null; save(); render(); } break;
+    case 'delcard': deck.cards = deck.cards.filter((c) => c.id !== el.dataset.id); save(); render(); break;
+    case 'bulkadd': { const ta = document.querySelector('[data-bulk]'); let n = 0; ta.value.split('\n').forEach((line) => { const m = line.split(/\s+[-–:=]\s+|\t/); if (m.length >= 2 && m[0].trim() && m[1].trim()) { deck.cards.push({ id: uid(), q: m[0].trim(), a: m.slice(1).join(' - ').trim(), box: 1, right: 0, missed: 0 }); n++; } }); save(); toast(n + ' cards added'); render(); break; }
+    case 'mode': startGame(deck, el.dataset.m); break;
+    case 'endgame': clearInterval(G.h); learnState.mode = null; render(); break;
+    case 'flip': G.flipped = !G.flipped; render(); break;
+    case 'got': case 'again': { const id = G.queue.shift(); mark(deck, id, a === 'got'); if (a === 'got') { G.got++; addPoints(2); } else { G.again++; G.queue.splice(Math.min(3, G.queue.length), 0, id); } G.flipped = false; save(); render(); break; }
+    case 'qpick': { const q = G.qs[G.i], i = +el.dataset.i, ok = q.opts[i] === q.a; G.answered = i; if (ok) { G.score++; addPoints(3); } mark(deck, q.id, ok); save(); render(); break; }
+    case 'qnext': G.i++; G.answered = null; render(); break;
+    case 'tile': {
+      const k = +el.dataset.k, tile = G.tiles[k];
+      if (G.gone[k]) break;
+      if (G.sel == null || G.sel === k) { G.sel = G.sel === k ? null : k; render(); break; }
+      const other = G.tiles[G.sel];
+      if (other.id === tile.id && other.side !== tile.side) {
+        G.gone[k] = G.gone[G.sel] = true; G.sel = null; G.found++;
+        if (G.found === G.pairs) { clearInterval(G.h); G.time = Math.round((Date.now() - G.start) / 1000); deck.best = deck.best || {}; G.newBest = !deck.best.match || G.time < deck.best.match; if (G.newBest) deck.best.match = G.time; addPoints(15); save(); G.finished = true; }
+        render();
+      } else { const prev = G.sel; G.sel = null; render(); [prev, k].forEach((x) => { const b = document.querySelector(`[data-k="${x}"]`); if (b) b.classList.add('bad'); }); }
+      break;
+    }
+    case 'spick': {
+      if (G.finished) break;
+      const ok = G.q.opts[+el.dataset.i] === G.q.a; mark(deck, G.q.id, ok);
+      if (ok) { G.combo++; G.score += 1 + Math.floor((G.combo - 1) / 3); G.flash = 'ok'; } else { G.combo = 0; G.flash = 'no'; }
+      let next; do { next = deck.cards[Math.floor(Math.random() * deck.cards.length)]; } while (deck.cards.length > 1 && next.id === G.q.id);
+      G.q = makeQ(deck, next); render(); const t2 = document.getElementById('gtime'); if (t2) t2.textContent = Math.max(0, Math.ceil((G.endAt - Date.now()) / 1000)) + 's';
+      break;
+    }
+    case 'addsched': S.settings.schedule.push({ time: '15:00', name: 'New period' }); save(); render(); break;
+    case 'delsched': S.settings.schedule.splice(+el.dataset.i, 1); save(); render(); break;
+    case 'resetall': if (confirmLite(el)) { S = defaults(); save(); render(); } break;
+    case 'syncon': {
+      const o = Sync.parseInput(document.querySelector('[data-synin]').value);
+      if (!o) { toast('That doesn\'t look like a firebaseConfig or sync key'); break; }
+      SYNC.key = Sync.keyOf(o); lsSet(SYNC_KEY, SYNC); Sync.start(); render(); break;
+    }
+    case 'copykey': navigator.clipboard && navigator.clipboard.writeText(SYNC.key).then(() => toast('Copied'), () => toast('Select and copy the key')); break;
+    case 'syncoff': SYNC.key = null; SYNC.status = 'off'; lsSet(SYNC_KEY, SYNC); toast('Sync off. Reload the app.'); render(); break;
+  }
+});
+function confirmLite(el) {
+  if (el.dataset.sure) return true;
+  el.dataset.sure = '1'; const old = el.textContent; el.textContent = 'Tap again to confirm';
+  setTimeout(() => { if (el.isConnected) { delete el.dataset.sure; el.textContent = old; } }, 3000);
+  return false;
+}
+
+document.addEventListener('submit', (e) => {
+  const f = e.target.closest('[data-form]'); if (!f) return; e.preventDefault();
+  const fd = new FormData(f), kind = f.dataset.form;
+  if (kind === 'qa') {
+    const raw = (fd.get('qtext') || '').trim(); if (!raw) return;
+    const type = STEP_TEMPLATES[QA.type] ? QA.type : 'other';
+    const subject = QA.subject && QA.subject !== 'Other' ? QA.subject : 'Other';
+    S.tasks.push({ id: uid(), subject, title: QA.title || raw, type, due: QA.due || addDays(1), steps: STEP_TEMPLATES[type].map((t) => ({ t, done: false })) });
+    save(); toast('Added and split into steps'); qaReset();
+    if (f.closest('.overlay')) closeOverlay();
+    render();
+  } else if (kind === 'addcard' && f.dataset.ovl) {
+    const nd = (fd.get('newdeck') || '').trim();
+    let d = deckById(lastDeck);
+    if (nd || !d) { d = { id: uid(), name: nd || 'My cards', cards: [], best: { match: 0, speed: 0 } }; S.decks.push(d); lastDeck = d.id; }
+    d.cards.push({ id: uid(), q: fd.get('q').trim(), a: fd.get('a').trim(), box: 1, right: 0, missed: 0 }); save();
+    f.querySelector('[name=q]').value = ''; f.querySelector('[name=a]').value = ''; f.querySelector('[name=newdeck]').value = '';
+    f.querySelector('[data-cardcount]').textContent = d.cards.length + ' cards in "' + d.name + '". Keep going or close.';
+    f.querySelector('[name=q]').focus();
+    if (!f.querySelector(`[data-a=pickdeck][data-id="${d.id}"]`)) openAddCard();
+  } else if (kind === 'addstep') {
+    const t = S.tasks.find((x) => x.id === f.dataset.t), v = (fd.get('step') || '').trim(); if (v) { t.steps.push({ t: v, done: false }); save(); render(); }
+  } else if (kind === 'dump') {
+    const v = (fd.get('text') || '').trim(); if (!v) return;
+    S.dumps.push({ id: uid(), text: v, at: Date.now(), done: false }); save();
+    if (f.dataset.close) { closeOverlay(); toast('Parked. Back to it!'); } else render();
+  } else if (kind === 'newdeck') {
+    const d = { id: uid(), name: fd.get('name').trim(), cards: [], best: { match: 0, speed: 0 } }; S.decks.push(d); learnState.deck = d.id; save(); render();
+  } else if (kind === 'addcard') {
+    const d = deckById(learnState.deck); d.cards.push({ id: uid(), q: fd.get('q').trim(), a: fd.get('a').trim(), box: 1, right: 0, missed: 0 }); save(); render();
+    const inp = document.querySelector('[data-form=addcard] input[name=q]'); if (inp) inp.focus();
+  }
+});
+
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.dataset.a === 'sound') { Sound.kind = el.value; lsSet('today.sound', Sound.kind); if (el.value === 'off') Sound.stop(); else if (T.running && T.mode === 'focus') Sound.play(el.value); else { Sound.play(el.value); setTimeout(() => { if (!T.running) Sound.stop(); }, 2500); } return; }
+  if (el.dataset.set) { const k = el.dataset.set; S.settings[k] = el.type === 'number' ? Math.max(1, +el.value || 1) : el.value; if (['sprintMin', 'breakMin'].includes(k) && !T.running) T.left = null; save(); return; }
+  if (el.dataset.list) { S.settings[el.dataset.list] = el.value.split('\n').map((x) => x.trim()).filter(Boolean); save(); return; }
+  if (el.dataset.sched) { S.settings.schedule[+el.dataset.sched][el.dataset.f] = el.value; save(); return; }
+});
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (el.dataset.a === 'vol') Sound.setVol(+el.value);
+  if (el.matches('[data-qa-text]')) qaParse(el);
+  if (el.matches('[data-qa-date]') && el.value) { QA.due = el.value; QA.manual.due = true; qaPaint(el.closest('form')); }
+});
+document.addEventListener('keydown', (e) => {
+  const el = e.target; if (e.key !== 'Enter' || e.isComposing) return;
+  // Flashcards: Enter on the front jumps to the back
+  if (el.name === 'q' && el.closest('[data-form=addcard]')) { e.preventDefault(); el.closest('form').querySelector('[name=a]').focus(); return; }
+  // Brain dump: Enter parks it (Shift+Enter for a new line)
+  if (el.tagName === 'TEXTAREA' && el.closest('[data-form=dump]') && !e.shiftKey) { e.preventDefault(); el.closest('form').requestSubmit(); }
+});
+
+// ---------- start ----------
+Sound.kind = (function () { try { return localStorage.getItem('today.sound') ? JSON.parse(localStorage.getItem('today.sound')) : 'off'; } catch (e) { return 'off'; } })();
+resetChecksIfNewDay();
+go();
+setInterval(() => { checkAlarms(); if (route === 'today' && !document.querySelector('.overlay') && !T.running) { const b = document.querySelector('.nowbar'); if (b) render(); } }, 30000);
+checkAlarms();
+Sync.start();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
