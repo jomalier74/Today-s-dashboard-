@@ -498,7 +498,20 @@ V.today = () => {
   const dots = Array.from({ length: goal }, (_, i) => `<span class="sdot ${i < l.sprints ? 'done' : (i === l.sprints && T.running && T.mode === 'focus' ? 'cur' : '')}"></span>`).join('');
   // DO THIS NOW
   let now;
-  if (nn.now) {
+  resetChecksIfNewDay();
+  const firstCls = classesOn(todayStr())[0];
+  const mEnd = firstCls ? toMin(firstCls.time) : toMin('09:00');
+  const wd = new Date().getDay();
+  const mSteps = [...S.settings.morning.map((t, i) => ({ k: 'morning', i, t })), ...S.settings.bag.map((t, i) => ({ k: 'bag', i, t }))];
+  const mNext = mSteps.find((x) => !S.checks[x.k][x.i]);
+  const mDone = mSteps.filter((x) => S.checks[x.k][x.i]).length;
+  const morningTime = (firstCls || (wd >= 1 && wd <= 5)) && nowMin() >= toMin(S.settings.wake) - 30 && nowMin() < mEnd && mSteps.length;
+  if (morningTime && mNext) {
+    now = `<div class="lbl">GOOD MORNING${S.settings.name ? ', ' + esc(S.settings.name).toUpperCase() : ''}</div><div class="dn-title">${mNext.k === 'bag' ? 'Bag check' : 'Morning routine'}</div><div class="dn-step">Step ${mDone + 1} of ${mSteps.length}: ${esc(mNext.t)}</div><div class="dn-bar"><i style="width:${mDone / mSteps.length * 100}%"></i></div>
+      <div class="row" style="gap:12px"><button class="btn green" data-a="mcheck" data-k="${mNext.k}" data-i="${mNext.i}">Done, next step</button><a class="btn ghostw" href="#morning">See the whole list</a></div>`;
+  } else if (morningTime && !mNext) {
+    now = `<div class="lbl">MORNING DONE</div><div class="dn-title">All set for school!</div><div class="dn-step">${firstCls ? esc(firstCls.name) + ' starts at ' + m2t(toMin(firstCls.time)) + '.' : 'Have a great day.'} You earned +20 pts.</div><div class="dn-bar"><i style="width:100%"></i></div>`;
+  } else if (nn.now) {
     const pct = Math.min(100, Math.round((nowMin() - nn.start) / (nn.end - nn.start) * 100));
     now = `<div class="lbl">RIGHT NOW</div><div class="dn-title">${esc(nn.now.name)}</div><div class="dn-step">Class until ${m2t(nn.end)}. Phone away, pay attention.</div><div class="dn-bar"><i style="width:${pct}%"></i></div>
     <div class="row" style="gap:12px"><a class="btn white" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:#DC2626" href="#record" data-cls-hint="${nn.now.id || ''}">${I(IC.rec, 20)} Record this class</a></div>`;
