@@ -14,7 +14,7 @@
 :root{--bg:#F3F5F9;--card:#fff;--ink:#0F172A;--muted:#475569;--line:#E2E8F0;--accent:#2563EB;--accent-d:#1D4ED8;--navy:#172554;--green:#16A34A;--green-bg:#DCFCE7;--amber-bg:#FEF3C7;--amber:#78350F;--orange-bg:#FFEDD5;--orange:#9A3412;--red:#DC2626;--r:20px}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
-body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;-webkit-tap-highlight-color:transparent}
+body{font-family:-apple-system,BlinkMacSystemFont,system-ui,Roboto,"Segoe UI","Helvetica Neue",Arial,sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;background:var(--bg);color:var(--ink);font-size:16px;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 h1,h2,h3{margin:0}
@@ -55,7 +55,7 @@ main{flex:1;min-width:0;padding:24px 24px 110px;display:flex;flex-direction:colu
 .chip{font-size:13px;font-weight:700;padding:5px 11px;border-radius:999px;white-space:nowrap}
 .c-red{background:#FEE2E2;color:#991B1B}.c-orange{background:var(--orange-bg);color:var(--orange)}.c-yellow{background:#FEF9C3;color:#854D0E}.c-blue{background:#E0F2FE;color:#075985}.c-gray{background:#F1F5F9;color:var(--muted)}
 .focusmsg{background:var(--amber-bg);color:var(--amber);border-radius:var(--r);padding:16px 22px;display:flex;gap:16px;align-items:center}
-.focusmsg b{font-size:21px;display:block}
+.focusmsg .fm-title{font-size:21px;display:block}
 .nowbar{background:var(--navy);color:#fff;border-radius:var(--r);padding:18px 24px;display:flex;align-items:center;gap:26px}
 .nowbar .lbl{font-size:13px;font-weight:800;letter-spacing:.1em;color:#93C5FD}
 .nowbar .big{font-size:28px;font-weight:800}
@@ -321,7 +321,7 @@ body.split main{padding:0;max-width:none;height:100vh;height:100dvh;overflow:hid
  body.fit .sub{font-size:13px}
  body.fit .pill{padding:6px 12px;font-size:14px}
  body.fit .focusmsg{padding:8px 16px;gap:12px}
- body.fit .focusmsg b{font-size:clamp(15px,2.4vh,18px)}
+ body.fit .focusmsg .fm-title{font-size:clamp(15px,2.4vh,18px)}
  body.fit .focusmsg span{font-size:14px}
  body.fit .focusmsg svg{width:26px;height:26px}
  body.fit .nowbar{padding:10px 20px;gap:18px}
@@ -360,6 +360,76 @@ body.split main{padding:0;max-width:none;height:100vh;height:100dvh;overflow:hid
  .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
  .opts{grid-template-columns:1fr}
  .fab{bottom:84px;right:16px}
+}
+/* ===== Phones (Samsung, iPhone 17): readable sizes, nothing off the edge ===== */
+@media (max-width:760px){
+ nav.side{padding-bottom:calc(6px + env(safe-area-inset-bottom,0px))}
+ main{padding-top:calc(16px + env(safe-area-inset-top,0px))}
+ nav.side a,nav.side .more{min-width:0!important;flex:1 1 0;padding:6px 2px;font-size:11px}
+ nav.side svg{width:24px;height:24px}
+ .fab{bottom:calc(86px + env(safe-area-inset-bottom,0px))}
+ .grid2,.grid3,.tutgrid,.recgrid,.calwrap,.fc3,.clsgrid{grid-template-columns:1fr!important}
+}
+@media (max-width:600px){
+ main{padding:calc(14px + env(safe-area-inset-top,0px)) 12px 120px;gap:14px}
+ .title{font-size:24px}
+ .card{padding:16px}
+ .card h2{font-size:17px}
+ .row{flex-wrap:wrap}
+ .card .row>label.f{flex:1 1 140px!important;min-width:0}
+ .item .t{width:50px}
+ .btn{min-height:48px;font-size:16px}
+ .btn.sm{min-height:44px;font-size:15px}
+ .pill{padding:7px 12px;font-size:14px}
+ .focusmsg{padding:12px 14px}
+ body.home main{height:auto!important;overflow:visible!important;padding:calc(12px + env(safe-area-inset-top,0px)) 12px 120px}
+ body.home .homegrid{display:flex;flex-direction:column;gap:12px}
+ body.home .timercard{display:flex!important;flex-direction:column;align-items:stretch;padding:16px}
+ body.home .timercard>*{grid-column:auto!important;grid-row:auto!important}
+ body.home .wallclock{align-items:center}
+ body.home .wc-time{font-size:64px}
+ body.home .analog{width:180px;height:180px;align-self:center}
+ body.home .timercard .ringwrap{width:200px;height:200px;align-self:center}
+ body.home .timercard .clock{font-size:44px}
+ body.home .nextalarm{font-size:15px;min-height:44px}
+ body.home .bigbtn{min-height:56px;font-size:18px}
+ body.home .timercard .btn{min-height:48px;font-size:15px}
+ body.home .clockpick button{min-height:34px;padding:0 10px;font-size:13px}
+ body.home .dn-title{font-size:26px}
+ body.home .dn-step{font-size:17px}
+ body.home .donow .btn{min-height:48px;font-size:15px}
+ body.home .tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-template-rows:none!important;gap:10px}
+ body.home .tool{min-height:110px;padding:14px}
+ body.home .tool b{font-size:17px}
+ body.home .tool .small{font-size:13px}
+ body.home .tool svg{width:28px;height:28px}
+ body.home .tool.fc{grid-column:1/-1!important;grid-row:auto!important}
+ body.home .tbtn{min-height:44px;font-size:15px}
+ body.home .topbar .pill{font-size:13px;padding:6px 10px}
+ body.home .tb-date{font-size:16px}
+ .calwrap .title{min-width:0!important;font-size:20px!important}
+ .calhead{font-size:12px}
+ .calgrid{min-height:340px;gap:3px}
+ .calday{padding:3px;border-radius:8px}
+ .calday .num{width:24px;height:24px;font-size:13px}
+ .calitem{display:none}
+ .calitem.cl{display:block;font-size:0;height:5px;padding:0;margin-top:auto;border-radius:3px}
+ .grid2{grid-template-columns:1fr!important}
+ .clscard input[type=time]{min-width:0}
+ .modegrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .chat{max-height:60vh;min-height:260px}
+ .bub{font-size:16px;max-width:92%}
+ .rectx,.livetx{font-size:17px}
+ .wave{height:90px}
+ .fc{font-size:24px;min-height:200px}
+ .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .modes{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .moregrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .attgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .overlay{padding:10px}
+ .overlay .card{padding:18px}
+ .fab{width:58px;height:58px;min-height:58px;padding:0;justify-content:center;font-size:0;gap:0;right:14px}
+ .fab svg{width:30px;height:30px}
 }
 </style>
 </head>

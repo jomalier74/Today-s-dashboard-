@@ -1604,7 +1604,7 @@ function render() {
   document.body.classList.toggle('home', !split && route === 'today');
   document.body.classList.toggle('recfit', !split && route === 'record' && !REC.saving);
   const inGame = route === 'learn' && learnState.mode;
-  const fabHTML = (inGame || ['today', 'learn', 'record', 'lectures', 'tutor'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
+  const fabHTML = (inGame || ['today', 'learn', 'record', 'lectures', 'tutor', 'calendar', 'settings', 'classes', 'files', 'notes'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
   if (split) {
     const nm = (r) => (NAV.find((n) => n[0] === r) || [r, r])[1];
     const bar = (side, r) => `<div class="panebar"><b>${esc(nm(r))}</b><span style="flex:1"></span><button class="panebtn" data-a="pane-full" data-side="${side}" aria-label="Full screen ${esc(nm(r))}">⤢ Full screen</button><button class="panebtn" data-a="pane-close" data-side="${side}" aria-label="Close ${esc(nm(r))}">✕</button></div>`;
