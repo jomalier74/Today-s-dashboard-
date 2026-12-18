@@ -75,6 +75,8 @@ S.notes = S.notes || [];
 S.lectures = S.lectures || [];
 S.attachments = S.attachments || [];
 S.tutorLog = S.tutorLog || [];
+S.diary = S.diary || {};
+S.timelog = S.timelog || {};
 S.settings.goals = S.settings.goals || [];
 S.settings.schedule.forEach((c) => { if (!c.id) c.id = uid(); });
 if (!S.cleaned1) {
@@ -118,6 +120,8 @@ const IC = {
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   tutor: '<path d="M12 3l1.8 3.9L18 8.5l-3 3 .7 4.2L12 13.8 8.3 15.7 9 11.5l-3-3 4.2-1.6z"/><path d="M5 20h14"/>',
   send: '<path d="M4 12l16-8-6 16-2.5-6.5z"/>',
+  pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  stopwatch: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/>',
   home: '<path d="M3 11l9-8 9 8v10H3z"/><path d="M9 21v-6h6v6"/>',
   today: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/>',
@@ -400,7 +404,7 @@ function checkAlarms() {
 // ---------- views ----------
 let route = 'today';
 const learnState = { deck: null, mode: null };
-const NAV = [['today', 'Home', IC.home], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['notes', 'Notes', IC.note], ['calendar', 'Calendar', IC.today], ['tutor', 'AI Tutor', IC.tutor], ['files', 'Files', IC.clip], ['learn', 'Flashcards', IC.learn], ['lectures', 'Recordings', IC.rec], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
+const NAV = [['today', 'Home', IC.home], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['notes', 'Notes', IC.note], ['calendar', 'Calendar', IC.today], ['diary', 'Daily Focus', IC.pen], ['timelog', 'Time check', IC.stopwatch], ['tutor', 'AI Tutor', IC.tutor], ['files', 'Files', IC.clip], ['learn', 'Flashcards', IC.learn], ['lectures', 'Recordings', IC.rec], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
 
 function header(title, sub) {
   return `<div class="row between wrap"><div><div class="sub">${sub || new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">${title}</h1></div>
@@ -709,14 +713,15 @@ V.calendar = () => {
         <button class="btn ghost sm" data-a="cal-today">Today</button></div>
       <div class="calhead">${DAYNAMES.map((d) => `<span>${d}</span>`).join('')}</div>
       <div class="calgrid" style="grid-template-rows:repeat(${rows},minmax(0,1fr))">${cells.slice(0, rows * 7).map((d) => {
-        const ds = dstr(d), items = dayItems(ds), nc = classesOn(ds).length;
+        const ds = dstr(d), items = dayItems(ds), nc = classesOn(ds).length, dj = diaryFilled(ds) || timelogFilled(ds);
         return `<button class="calday ${d.getMonth() !== m ? 'other' : ''} ${ds === t ? 'today' : ''} ${ds === sel ? 'sel' : ''}" data-a="cal-day" data-d="${ds}" aria-label="${d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}${items.length ? ', ' + items.length + ' items' : ''}">
-          <span class="num">${d.getDate()}</span>${items.slice(0, 2).map((x) => `<span class="calitem ${x.c}">${esc(x.label)}</span>`).join('')}${items.length > 2 ? `<span class="small muted">+${items.length - 2} more</span>` : ''}${nc ? `<span class="calitem cl">${nc} class${nc > 1 ? 'es' : ''}</span>` : ''}</button>`;
+          <span class="num">${d.getDate()}${dj ? '<i class="djdot" aria-hidden="true"></i>' : ''}</span>${items.slice(0, 2).map((x) => `<span class="calitem ${x.c}">${esc(x.label)}</span>`).join('')}${items.length > 2 ? `<span class="small muted">+${items.length - 2} more</span>` : ''}${nc ? `<span class="calitem cl">${nc} class${nc > 1 ? 'es' : ''}</span>` : ''}</button>`;
       }).join('')}</div>
-      <div class="row small muted" style="gap:16px"><span><i class="dot ev"></i> Appointments</span><span><i class="dot hw"></i> Homework due</span><span><i class="dot cl"></i> Classes</span></div>
+      <div class="row small muted" style="gap:16px"><span><i class="dot ev"></i> Appointments</span><span><i class="dot hw"></i> Homework due</span><span><i class="dot cl"></i> Classes</span><span><i class="dot dj"></i> Daily Focus</span></div>
     </div>
     <div class="card" style="min-height:0;overflow-y:auto">
       <div class="row between"><h2 style="font-size:20px">${selDate.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h2><button class="btn sm" data-a="add-ev">${I(IC.plus, 18)} Add</button></div>
+      <div class="row wrap" style="gap:8px"><button class="btn sm" style="background:#7C3AED;display:inline-flex;align-items:center;gap:6px" data-a="open-diary" data-d="${sel}">${I(IC.pen, 18)} Daily Focus${diaryFilled(sel) ? ' ✓' : ''}</button><button class="btn sm" style="background:#374151;display:inline-flex;align-items:center;gap:6px" data-a="open-timelog" data-d="${sel}">${I(IC.stopwatch, 18)} Time check${timelogFilled(sel) ? ' ✓' : ''}</button></div>
       <div class="list">
         ${evs.map((e) => `<div class="item" style="background:#F0FDFA"><span class="t">${e.time ? fmt12(e.time).replace(' ', '') : 'All day'}</span><span class="n">${esc(e.title)}</span>${window.Android && window.Android.addEvent ? `<button class="btn soft sm" data-a="ev-gcal" data-id="${e.id}" style="min-height:36px;padding:0 10px">Google Calendar</button>` : ''}<button class="iconbtn" aria-label="Delete" data-a="ev-del" data-id="${e.id}">${I(IC.x, 18)}</button></div>`).join('')}
         ${hws.map((x) => `<div class="item" style="background:#FFF7ED"><span class="t">Due</span><span class="n">${esc(x.subject)}: ${esc(x.title)}</span></div>`).join('')}
@@ -1278,6 +1283,68 @@ let HWF = '', CLSF = '';
 const SPLIT = { left: null, pct: 50, nav: false };
 const isOpen = (r) => route === r || SPLIT.left === r;
 const landscapeNow = () => window.matchMedia('(orientation: landscape)').matches && window.innerWidth >= 900;
+// ---------- Daily Focus + Time check (blank daily pages he fills in) ----------
+let pageDate = todayStr();
+const DCHECKS = [['water', 'Water'], ['ate', 'Ate something'], ['moved', 'Moved my body'], ['meds', 'Meds / vitamins (if applicable)']];
+function diaryOf(d) { if (!S.diary[d]) S.diary[d] = { top: ['', '', ''], topDone: [false, false, false], morning: '', afternoon: '', evening: '', pending: '', idea: '', worry: '', checks: {} }; return S.diary[d]; }
+function diaryFilled(d) { const x = S.diary[d]; return !!x && (x.top.some((t) => t.trim()) || ['morning', 'afternoon', 'evening', 'pending', 'idea', 'worry'].some((k) => (x[k] || '').trim()) || Object.values(x.checks || {}).some(Boolean)); }
+function timelogOf(d) { if (!S.timelog[d]) S.timelog[d] = { rows: Array.from({ length: 8 }, () => ({ task: '', exp: '', act: '' })), under: '', mult: '' }; return S.timelog[d]; }
+function timelogFilled(d) { const x = S.timelog[d]; return !!x && (x.rows.some((r) => (r.task + r.exp + r.act).trim()) || (x.under + x.mult).trim()); }
+function parseMins(t) {
+  t = String(t || '').toLowerCase().trim(); if (!t) return null;
+  let m = t.match(/^(\d+):(\d{1,2})$/); if (m) return +m[1] * 60 + +m[2];
+  let h = 0, mi = 0, found = false;
+  m = t.match(/(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours)\b/); if (m) { h = parseFloat(m[1]); found = true; }
+  m = t.match(/(\d+)\s*(m|min|mins|minute|minutes)\b/); if (m) { mi = +m[1]; found = true; }
+  if (!found) { m = t.match(/^(\d+(?:\.\d+)?)$/); if (m) return Math.round(parseFloat(m[1])); return null; }
+  return Math.round(h * 60 + mi);
+}
+function gapText(exp, act) {
+  const a = parseMins(exp), b = parseMins(act); if (a == null || b == null) return ['', ''];
+  const g = b - a, ab = Math.abs(g), txt = (g > 0 ? '+' : g < 0 ? '−' : '') + (ab >= 60 ? Math.floor(ab / 60) + ' h' + (ab % 60 ? ' ' + (ab % 60) : '') : ab + ' min');
+  return [g === 0 ? 'on time' : txt, g > Math.max(10, a * 0.5) ? 'big' : g > 0 ? 'some' : 'good'];
+}
+let pageSaveT;
+const pageSave = () => { clearTimeout(pageSaveT); pageSaveT = setTimeout(() => save(), 600); const st = document.getElementById('pgsaved'); if (st) st.textContent = 'Saved'; };
+function pageHead(kind) {
+  const dd = new Date(pageDate + 'T00:00');
+  return `<div class="paperbar"><button class="iconbtn" aria-label="Previous day" data-a="pg-day" data-n="-1">${I(IC.back)}</button>
+    <span class="row wrap" style="gap:8px"><button class="chipbtn ${kind === 'diary' ? 'on' : ''}" data-a="pg-kind" data-k="diary">Daily Focus</button><button class="chipbtn ${kind === 'timelog' ? 'on' : ''}" data-a="pg-kind" data-k="timelog">Time check</button>${pageDate !== todayStr() ? '<button class="chipbtn" data-a="pg-today">Today</button>' : ''}</span>
+    <button class="iconbtn" aria-label="Next day" data-a="pg-day" data-n="1" style="transform:scaleX(-1)">${I(IC.back)}</button></div>
+  <div class="pdate"><span>Date:</span> <em>${dd.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</em><span class="small muted" id="pgsaved" style="margin-left:auto;font-weight:500"></span></div>`;
+}
+const pline = (key, label, val, attr) => `<div class="pline${label && label.length > 20 ? ' stack' : ''}">${label ? `<span class="plabel">${label}:</span>` : ''}<input type="text" class="hand" ${attr}="${key}" value="${esc(val || '')}" autocomplete="off" enterkeyhint="next">${mic('[' + attr + '="' + key + '"]')}</div>`;
+V.diary = () => {
+  const x = diaryOf(pageDate);
+  return `<form class="paper" data-form="paper" onsubmit="return false">
+    <div class="pkicker">DAILY FOCUS</div>${pageHead('diary')}
+    <h3 class="ph">Top 3 For Today</h3>
+    ${[0, 1, 2].map((i) => `<div class="pline"><button type="button" class="pbox ${x.topDone[i] ? 'on' : ''}" data-a="dtop" data-i="${i}" aria-label="${x.topDone[i] ? 'Mark not done' : 'Mark done'}">${x.topDone[i] ? '✓' : ''}</button><span class="plabel" style="width:auto">${i + 1}.</span><input type="text" class="hand ${x.topDone[i] ? 'struck' : ''}" data-dk="top${i}" value="${esc(x.top[i])}" autocomplete="off">${mic('[data-dk="top' + i + '"]')}</div>`).join('')}
+    <h3 class="ph">Rough Shape Of The Day</h3>
+    ${pline('morning', 'Morning', x.morning, 'data-dk')}${pline('afternoon', 'Afternoon', x.afternoon, 'data-dk')}${pline('evening', 'Evening', x.evening, 'data-dk')}
+    <h3 class="ph">Brain Dump</h3>
+    ${pline('pending', 'Pending', x.pending, 'data-dk')}${pline('idea', 'Idea', x.idea, 'data-dk')}${pline('worry', 'Worry', x.worry, 'data-dk')}
+    <h3 class="ph">Quick Self-Check</h3>
+    <div class="pchecks">${DCHECKS.map(([k, l]) => `<label class="pcheck"><input type="checkbox" data-dchk="${k}" ${x.checks[k] ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+    <div class="pnote">Empty your head first. Planning is easier with a clear mind.</div>
+  </form>`;
+};
+V.timelog = () => {
+  const x = timelogOf(pageDate);
+  return `<form class="paper" data-form="paper" onsubmit="return false">
+    <div class="pkicker">TIME CHECK</div>${pageHead('timelog')}
+    <h3 class="ph" style="font-size:24px">Expected Time vs. Actual Time</h3>
+    <p class="pintro">Before you start a task, write how long you honestly think it will take. When you finish, write how long it really took. The gap is the part worth noticing.</p>
+    <div class="ptablewrap"><table class="ptable"><thead><tr><th>Task</th><th>I expected it to take</th><th>It actually took</th><th>Gap</th></tr></thead><tbody>
+    ${x.rows.map((r, i) => { const [g, c] = gapText(r.exp, r.act); return `<tr><td><input type="text" class="hand" data-tl="${i}:task" value="${esc(r.task)}" aria-label="Task ${i + 1}" autocomplete="off"></td><td><input type="text" class="hand" data-tl="${i}:exp" value="${esc(r.exp)}" placeholder="${i === 0 ? '20 min' : ''}" aria-label="Expected ${i + 1}" autocomplete="off"></td><td><input type="text" class="hand" data-tl="${i}:act" value="${esc(r.act)}" placeholder="${i === 0 ? '1 h 30' : ''}" aria-label="Actual ${i + 1}" autocomplete="off"></td><td class="gap ${c}" id="gap${i}">${g}</td></tr>`; }).join('')}
+    </tbody></table></div>
+    <div class="row" style="gap:8px"><button type="button" class="btn ghost sm" data-a="tl-row">+ Add a row</button><span class="small muted">Tip: tap a box, then the 🎤 on your keyboard, or write with the pen.</span></div>
+    <h3 class="ph">What I'm Noticing</h3>
+    ${pline('under', 'The kind of task I most often underestimate', x.under, 'data-tlk')}
+    ${pline('mult', 'Next time, I\'ll multiply my first guess by', x.mult, 'data-tlk')}
+  </form>`;
+};
+
 V.homework = () => {
   const tasks = [...S.tasks].filter((t) => !HWF || t.subject.toLowerCase() === HWF.toLowerCase()).sort((a, b) => a.due.localeCompare(b.due));
   return `${header('Homework inbox', 'Add it the moment it\'s assigned')}
@@ -1604,7 +1671,7 @@ function render() {
   document.body.classList.toggle('home', !split && route === 'today');
   document.body.classList.toggle('recfit', !split && route === 'record' && !REC.saving);
   const inGame = route === 'learn' && learnState.mode;
-  const fabHTML = (inGame || ['today', 'learn', 'record', 'lectures', 'tutor', 'calendar', 'settings', 'classes', 'files', 'notes'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
+  const fabHTML = (inGame || ['today', 'learn', 'record', 'lectures', 'tutor', 'calendar', 'settings', 'classes', 'files', 'notes', 'diary', 'timelog'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
   if (split) {
     const nm = (r) => (NAV.find((n) => n[0] === r) || [r, r])[1];
     const bar = (side, r) => `<div class="panebar"><b>${esc(nm(r))}</b><span style="flex:1"></span><button class="panebtn" data-a="pane-full" data-side="${side}" aria-label="Full screen ${esc(nm(r))}">⤢ Full screen</button><button class="panebtn" data-a="pane-close" data-side="${side}" aria-label="Close ${esc(nm(r))}">✕</button></div>`;
@@ -1680,6 +1747,13 @@ document.addEventListener('click', (e) => {
     }
     case 'go-notes': location.hash = '#notes'; break;
     case 'alarms': openAlarms(); break;
+    case 'open-diary': pageDate = el.dataset.d || todayStr(); location.hash = '#diary'; break;
+    case 'open-timelog': pageDate = el.dataset.d || todayStr(); location.hash = '#timelog'; break;
+    case 'pg-day': { const d = new Date(pageDate + 'T00:00'); d.setDate(d.getDate() + +el.dataset.n); pageDate = dstr(d); render(); break; }
+    case 'pg-today': pageDate = todayStr(); render(); break;
+    case 'pg-kind': location.hash = '#' + el.dataset.k; break;
+    case 'dtop': { const x = diaryOf(pageDate); const i = +el.dataset.i; x.topDone[i] = !x.topDone[i]; save(); render(); break; }
+    case 'tl-row': timelogOf(pageDate).rows.push({ task: '', exp: '', act: '' }); save(); render(); break;
     case 'pane-full': case 'pane-close': {
       const keep = (a === 'pane-full') === (el.dataset.side === 'L') ? SPLIT.left : route;
       SPLIT.left = null;
@@ -1941,6 +2015,7 @@ document.addEventListener('submit', (e) => {
 
 document.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.dataset.dchk) { diaryOf(pageDate).checks[el.dataset.dchk] = el.checked; save(); return; }
   if (el.matches('[data-import]') && el.files && el.files[0]) {
     const file = el.files[0], d = deckById(learnState.deck);
     file.text().then((txt) => { const cs = parseCards(txt); if (!d) return; d.cards.push(...cs); save(); toast(cs.length ? cs.length + ' cards imported from ' + file.name : 'No cards found in that file'); render(); }).catch(() => toast('Could not read that file'));
@@ -1959,6 +2034,9 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.dataset.dk) { const x = diaryOf(pageDate); const k = el.dataset.dk; if (/^top\d$/.test(k)) x.top[+k[3]] = el.value; else x[k] = el.value; pageSave(); return; }
+  if (el.dataset.tlk) { timelogOf(pageDate)[el.dataset.tlk] = el.value; pageSave(); return; }
+  if (el.dataset.tl) { const [i, f] = el.dataset.tl.split(':'); const r = timelogOf(pageDate).rows[+i]; r[f] = el.value; const [g, c] = gapText(r.exp, r.act); const gc = document.getElementById('gap' + i); if (gc) { gc.textContent = g; gc.className = 'gap ' + c; } pageSave(); return; }
   if (el.dataset.a === 'vol') Sound.setVol(+el.value);
   if (el.matches('[data-qa-text]')) qaParse(el);
   if (el.matches('[data-ev-text]')) evParse(el);
@@ -1968,6 +2046,7 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   const el = e.target; if (e.key !== 'Enter' || e.isComposing) return;
+  if (el.classList && el.classList.contains('hand')) { e.preventDefault(); const all = [...document.querySelectorAll('.paper input.hand')]; const n = all[all.indexOf(el) + 1]; if (n) n.focus(); else el.blur(); return; }
   // Flashcards: Enter on the front jumps to the back
   if (el.name === 'q' && el.closest('[data-form=addcard]')) { e.preventDefault(); el.closest('form').querySelector('[name=a]').focus(); return; }
   // Brain dump: Enter parks it (Shift+Enter for a new line)
