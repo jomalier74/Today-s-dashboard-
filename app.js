@@ -1304,22 +1304,27 @@ function gapText(exp, act) {
   const g = b - a, ab = Math.abs(g), txt = (g > 0 ? '+' : g < 0 ? '−' : '') + (ab >= 60 ? Math.floor(ab / 60) + ' h' + (ab % 60 ? ' ' + (ab % 60) : '') : ab + ' min');
   return [g === 0 ? 'on time' : txt, g > Math.max(10, a * 0.5) ? 'big' : g > 0 ? 'some' : 'good'];
 }
+const tlCols = () => { if (!Array.isArray(S.tlCols) || S.tlCols.length !== 4) S.tlCols = [40, 22, 22, 16]; return S.tlCols; };
 let pageSaveT;
 const pageSave = () => { clearTimeout(pageSaveT); pageSaveT = setTimeout(() => save(), 600); const st = document.getElementById('pgsaved'); if (st) st.textContent = 'Saved'; };
 function pageHead(kind) {
   const dd = new Date(pageDate + 'T00:00');
-  return `<div class="paperbar"><button class="iconbtn" aria-label="Previous day" data-a="pg-day" data-n="-1">${I(IC.back)}</button>
+  return `<div class="paperdone"><b>${kind === 'diary' ? 'Daily Focus' : 'Time check'}</b><span style="flex:1"></span><button type="button" class="btn sm" style="background:#16A34A;display:inline-flex;align-items:center;gap:6px" data-a="pg-done">${I(IC.check, 18)} Done<span class="hidephone"> · back to Calendar</span></button></div>
+  <div class="paperbar"><button class="iconbtn" aria-label="Previous day" data-a="pg-day" data-n="-1">${I(IC.back)}</button>
     <span class="row wrap" style="gap:8px"><button class="chipbtn ${kind === 'diary' ? 'on' : ''}" data-a="pg-kind" data-k="diary">Daily Focus</button><button class="chipbtn ${kind === 'timelog' ? 'on' : ''}" data-a="pg-kind" data-k="timelog">Time check</button>${pageDate !== todayStr() ? '<button class="chipbtn" data-a="pg-today">Today</button>' : ''}</span>
     <button class="iconbtn" aria-label="Next day" data-a="pg-day" data-n="1" style="transform:scaleX(-1)">${I(IC.back)}</button></div>
   <div class="pdate"><span>Date:</span> <em>${dd.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</em><span class="small muted" id="pgsaved" style="margin-left:auto;font-weight:500"></span></div>`;
 }
-const pline = (key, label, val, attr) => `<div class="pline${label && label.length > 20 ? ' stack' : ''}">${label ? `<span class="plabel">${label}:</span>` : ''}<input type="text" class="hand" ${attr}="${key}" value="${esc(val || '')}" autocomplete="off" enterkeyhint="next">${mic('[' + attr + '="' + key + '"]')}</div>`;
+const handTA = (attr, val, extra = '') => `<textarea class="hand" rows="1" ${attr} ${extra} autocomplete="off" enterkeyhint="next">${esc(val || '')}</textarea>`;
+const pline = (key, label, val, attr) => `<div class="pline${label && label.length > 20 ? ' stack' : ''}">${label ? `<span class="plabel">${label}:</span>` : ''}${handTA(attr + '="' + key + '"', val)}${mic('[' + attr + '="' + key + '"]')}</div>`;
+function growHand(t) { if (!t || t.tagName !== 'TEXTAREA') return; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+const growAll = () => document.querySelectorAll('.paper textarea.hand').forEach(growHand);
 V.diary = () => {
   const x = diaryOf(pageDate);
   return `<form class="paper" data-form="paper" onsubmit="return false">
-    <div class="pkicker">DAILY FOCUS</div>${pageHead('diary')}
+    ${pageHead('diary')}
     <h3 class="ph">Top 3 For Today</h3>
-    ${[0, 1, 2].map((i) => `<div class="pline"><button type="button" class="pbox ${x.topDone[i] ? 'on' : ''}" data-a="dtop" data-i="${i}" aria-label="${x.topDone[i] ? 'Mark not done' : 'Mark done'}">${x.topDone[i] ? '✓' : ''}</button><span class="plabel" style="width:auto">${i + 1}.</span><input type="text" class="hand ${x.topDone[i] ? 'struck' : ''}" data-dk="top${i}" value="${esc(x.top[i])}" autocomplete="off">${mic('[data-dk="top' + i + '"]')}</div>`).join('')}
+    ${[0, 1, 2].map((i) => `<div class="pline"><button type="button" class="pbox ${x.topDone[i] ? 'on' : ''}" data-a="dtop" data-i="${i}" aria-label="${x.topDone[i] ? 'Mark not done' : 'Mark done'}">${x.topDone[i] ? '✓' : ''}</button><span class="plabel" style="width:auto">${i + 1}.</span>${handTA('data-dk="top' + i + '"', x.top[i], 'class="hand ' + (x.topDone[i] ? 'struck' : '') + '"').replace('class="hand" ', '')}${mic('[data-dk="top' + i + '"]')}</div>`).join('')}
     <h3 class="ph">Rough Shape Of The Day</h3>
     ${pline('morning', 'Morning', x.morning, 'data-dk')}${pline('afternoon', 'Afternoon', x.afternoon, 'data-dk')}${pline('evening', 'Evening', x.evening, 'data-dk')}
     <h3 class="ph">Brain Dump</h3>
@@ -1332,13 +1337,13 @@ V.diary = () => {
 V.timelog = () => {
   const x = timelogOf(pageDate);
   return `<form class="paper" data-form="paper" onsubmit="return false">
-    <div class="pkicker">TIME CHECK</div>${pageHead('timelog')}
+    ${pageHead('timelog')}
     <h3 class="ph" style="font-size:24px">Expected Time vs. Actual Time</h3>
     <p class="pintro">Before you start a task, write how long you honestly think it will take. When you finish, write how long it really took. The gap is the part worth noticing.</p>
-    <div class="ptablewrap"><table class="ptable"><thead><tr><th>Task</th><th>I expected it to take</th><th>It actually took</th><th>Gap</th></tr></thead><tbody>
-    ${x.rows.map((r, i) => { const [g, c] = gapText(r.exp, r.act); return `<tr><td><input type="text" class="hand" data-tl="${i}:task" value="${esc(r.task)}" aria-label="Task ${i + 1}" autocomplete="off"></td><td><input type="text" class="hand" data-tl="${i}:exp" value="${esc(r.exp)}" placeholder="${i === 0 ? '20 min' : ''}" aria-label="Expected ${i + 1}" autocomplete="off"></td><td><input type="text" class="hand" data-tl="${i}:act" value="${esc(r.act)}" placeholder="${i === 0 ? '1 h 30' : ''}" aria-label="Actual ${i + 1}" autocomplete="off"></td><td class="gap ${c}" id="gap${i}">${g}</td></tr>`; }).join('')}
+    <div class="ptablewrap noswipe"><table class="ptable"><colgroup>${tlCols().map((w) => `<col style="width:${w}%">`).join('')}</colgroup><thead><tr>${['Task', 'I expected it to take', 'It actually took', 'Gap'].map((h, i) => `<th>${h}${i < 3 ? `<span class="colgrip" data-col="${i}" aria-label="Drag to resize column" title="Drag to make wider or narrower"></span>` : ''}</th>`).join('')}</tr></thead><tbody>
+    ${x.rows.map((r, i) => { const [g, c] = gapText(r.exp, r.act); return `<tr><td>${handTA('data-tl="' + i + ':task"', r.task, 'aria-label="Task ' + (i + 1) + '"')}</td><td>${handTA('data-tl="' + i + ':exp"', r.exp, 'aria-label="Expected ' + (i + 1) + '" placeholder="' + (i === 0 ? '20 min' : '') + '"')}</td><td>${handTA('data-tl="' + i + ':act"', r.act, 'aria-label="Actual ' + (i + 1) + '" placeholder="' + (i === 0 ? '1 h 30' : '') + '"')}</td><td class="gap ${c}" id="gap${i}">${g}</td></tr>`; }).join('')}
     </tbody></table></div>
-    <div class="row" style="gap:8px"><button type="button" class="btn ghost sm" data-a="tl-row">+ Add a row</button><span class="small muted">Tip: tap a box, then the 🎤 on your keyboard, or write with the pen.</span></div>
+    <div class="row" style="gap:8px"><button type="button" class="btn ghost sm" data-a="tl-row">+ Add a row</button><span class="small muted">Tip: drag the line between column titles to make a column wider. Long text wraps to the next line.</span></div>
     <h3 class="ph">What I'm Noticing</h3>
     ${pline('under', 'The kind of task I most often underestimate', x.under, 'data-tlk')}
     ${pline('mult', 'Next time, I\'ll multiply my first guess by', x.mult, 'data-tlk')}
@@ -1664,6 +1669,9 @@ function render() {
   nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${isOpen(k) ? 'on' : ''} ${MAIN.includes(k) ? '' : 'extra'}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('')
     + `<button class="more ${extraOn ? 'on' : ''}" data-a="navmore" aria-label="More pages">${I('<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>', 26)}<span>More</span></button>`;
   const land = window.matchMedia('(orientation: landscape)').matches;
+  const paperPg = route === 'diary' || route === 'timelog';
+  if (paperPg) SPLIT.left = null;
+  document.body.classList.toggle('paperfull', paperPg);
   if (SPLIT.left && (!landscapeNow() || SPLIT.left === route || route === 'today' || !V[SPLIT.left])) SPLIT.left = null;
   const split = !!SPLIT.left;
   document.body.classList.toggle('split', split);
@@ -1678,6 +1686,7 @@ function render() {
     const leftHTML = V[SPLIT.left]();
     document.getElementById('main').innerHTML = `<div class="splitwrap" style="grid-template-columns:${SPLIT.pct}fr 14px ${100 - SPLIT.pct}fr"><section class="pane">${bar('L', SPLIT.left)}<div class="panebody">${leftHTML}</div></section><div class="divider" data-a="divider" aria-label="Drag to resize"><i></i></div><section class="pane">${bar('R', route)}<div class="panebody">${(V[route] || V.today)()}</div></section></div>`;
   } else document.getElementById('main').innerHTML = (V[route] || V.today)() + fabHTML;
+  if (paperPg) requestAnimationFrame(growAll);
   if (isOpen('today')) { paintTimer(); tickClock(); }
   const qf = document.querySelector('#main [data-form=qa]'); if (qf) qaPaint(qf);
   if (isOpen('classes') && CLSF) { const cc = document.querySelector(`.clscard[data-cid="${CLSF}"]`); if (cc) { cc.classList.add('focus'); setTimeout(() => cc.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30); } }
@@ -1686,7 +1695,7 @@ function go() {
   const r = (location.hash || '#today').slice(1);
   const prev = route, next = V[r] ? r : 'today';
   if (SPLIT.nav) SPLIT.nav = false;
-  else if (S.settings.splitOpen !== false && landscapeNow() && prev && prev !== next && prev !== 'today' && next !== 'today') {
+  else if (S.settings.splitOpen !== false && landscapeNow() && prev && prev !== next && prev !== 'today' && next !== 'today' && ![prev, next].some((p) => p === 'diary' || p === 'timelog')) {
     if (SPLIT.left === next) SPLIT.left = prev;          // opening the page already on the left: swap sides
     else if (!SPLIT.left) SPLIT.left = prev;             // first split: the page you were on goes left
   } else if (next === 'today') SPLIT.left = null;
@@ -1751,6 +1760,7 @@ document.addEventListener('click', (e) => {
     case 'open-timelog': pageDate = el.dataset.d || todayStr(); location.hash = '#timelog'; break;
     case 'pg-day': { const d = new Date(pageDate + 'T00:00'); d.setDate(d.getDate() + +el.dataset.n); pageDate = dstr(d); render(); break; }
     case 'pg-today': pageDate = todayStr(); render(); break;
+    case 'pg-done': { clearTimeout(pageSaveT); save(); calSel = pageDate; const dd = new Date(pageDate + 'T00:00'); calMonth = new Date(dd.getFullYear(), dd.getMonth(), 1); SPLIT.left = null; SPLIT.nav = true; location.hash = '#calendar'; break; }
     case 'pg-kind': location.hash = '#' + el.dataset.k; break;
     case 'dtop': { const x = diaryOf(pageDate); const i = +el.dataset.i; x.topDone[i] = !x.topDone[i]; save(); render(); break; }
     case 'tl-row': timelogOf(pageDate).rows.push({ task: '', exp: '', act: '' }); save(); render(); break;
@@ -2034,6 +2044,7 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.classList && el.classList.contains('hand')) growHand(el);
   if (el.dataset.dk) { const x = diaryOf(pageDate); const k = el.dataset.dk; if (/^top\d$/.test(k)) x.top[+k[3]] = el.value; else x[k] = el.value; pageSave(); return; }
   if (el.dataset.tlk) { timelogOf(pageDate)[el.dataset.tlk] = el.value; pageSave(); return; }
   if (el.dataset.tl) { const [i, f] = el.dataset.tl.split(':'); const r = timelogOf(pageDate).rows[+i]; r[f] = el.value; const [g, c] = gapText(r.exp, r.act); const gc = document.getElementById('gap' + i); if (gc) { gc.textContent = g; gc.className = 'gap ' + c; } pageSave(); return; }
@@ -2044,9 +2055,19 @@ document.addEventListener('input', (e) => {
   if (el.matches('[data-ev-time]') && el.value) { EV.time = el.value; EV.manual.time = true; evPaint(el.closest('form')); }
   if (el.matches('[data-qa-date]') && el.value) { QA.due = el.value; QA.manual.due = true; qaPaint(el.closest('form')); }
 });
+document.addEventListener('pointerdown', (e) => {
+  const g = e.target.closest && e.target.closest('.colgrip'); if (!g) return;
+  e.preventDefault(); e.stopPropagation();
+  const i = +g.dataset.col, tbl = g.closest('table'), cols = tbl.querySelectorAll('col'), W = tbl.getBoundingClientRect().width;
+  const c = tlCols(), x0 = e.clientX, a0 = c[i], b0 = c[i + 1]; g.classList.add('on');
+  const move = (ev) => { let d = (ev.clientX - x0) / W * 100; d = Math.max(8 - a0, Math.min(b0 - 8, d)); c[i] = Math.round((a0 + d) * 10) / 10; c[i + 1] = Math.round((b0 - d) * 10) / 10; cols[i].style.width = c[i] + '%'; cols[i + 1].style.width = c[i + 1] + '%'; growAll(); };
+  const up = () => { g.classList.remove('on'); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); save(); };
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+});
+window.addEventListener('resize', () => { if (document.body.classList.contains('paperfull')) growAll(); });
 document.addEventListener('keydown', (e) => {
   const el = e.target; if (e.key !== 'Enter' || e.isComposing) return;
-  if (el.classList && el.classList.contains('hand')) { e.preventDefault(); const all = [...document.querySelectorAll('.paper input.hand')]; const n = all[all.indexOf(el) + 1]; if (n) n.focus(); else el.blur(); return; }
+  if (el.classList && el.classList.contains('hand')) { e.preventDefault(); const all = [...document.querySelectorAll('.paper .hand')]; const n = all[all.indexOf(el) + 1]; if (n) n.focus(); else el.blur(); return; }
   // Flashcards: Enter on the front jumps to the back
   if (el.name === 'q' && el.closest('[data-form=addcard]')) { e.preventDefault(); el.closest('form').querySelector('[name=a]').focus(); return; }
   // Brain dump: Enter parks it (Shift+Enter for a new line)

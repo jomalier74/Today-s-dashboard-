@@ -315,16 +315,22 @@ body.split main{padding:0;max-width:none;height:100vh;height:100dvh;overflow:hid
 }
 .paper{background:#fff;max-width:860px;width:100%;margin:0 auto;padding:30px 40px 40px;border-radius:6px;box-shadow:0 2px 12px rgba(15,23,42,.08);display:flex;flex-direction:column;gap:6px;color:#1F2937}
 .pkicker{font-size:13px;font-weight:700;letter-spacing:.16em;color:#4B5563}
+body.paperfull nav.side{display:none!important}
+body.paperfull main{max-width:none;padding:16px 20px 40px}
+body.paperfull .paper{max-width:1100px}
+.paperdone{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;background:#fff;margin:-30px -40px 6px;padding:12px 20px;border-bottom:1px solid #E5E7EB;border-radius:6px 6px 0 0}
+.paperdone b{font-size:18px}
+@media (max-width:600px){.hidephone{display:none}.paperdone{margin:-18px -16px 6px;padding:10px 12px}body.paperfull main{padding:10px 8px 30px}}
 .paperbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0}
 .pdate{display:flex;align-items:baseline;gap:12px;border-bottom:2px solid #374151;padding-bottom:6px;margin-bottom:6px;font-size:28px;font-weight:800}
 .pdate em{font-style:normal;font-weight:400;font-size:24px;font-family:"Coming Soon","casual","Segoe Print","Bradley Hand","Comic Neue",cursive}
 .ph{font-size:20px;font-weight:700;margin:14px 0 2px}
 .pline{display:flex;align-items:flex-end;gap:8px;border-bottom:1px solid #9CA3AF;min-height:50px}
 .plabel{font-size:15px;color:#6B7280;padding-bottom:12px;white-space:nowrap}
-input.hand{flex:1;min-width:0;border:0!important;border-radius:0!important;background:transparent!important;min-height:46px;padding:4px 2px!important;font-size:21px;color:#1E3A8A;font-family:"Coming Soon","casual","Segoe Print","Bradley Hand","Comic Neue",cursive;outline:none}
-input.hand:focus{background:#F8FAFF!important}
-input.hand.struck{text-decoration:line-through;color:#94A3B8}
-input.hand::placeholder{color:#CBD5E1;font-family:inherit}
+textarea.hand{flex:1;min-width:0;width:100%;display:block;resize:none;overflow:hidden;line-height:1.35;box-shadow:none!important;border:0!important;border-radius:0!important;background:transparent!important;min-height:46px;padding:10px 2px 6px!important;white-space:pre-wrap;overflow-wrap:anywhere;font-size:21px;color:#1E3A8A;font-family:"Coming Soon","casual","Segoe Print","Bradley Hand","Comic Neue",cursive;outline:none}
+textarea.hand:focus{background:#F8FAFF!important}
+textarea.hand.struck{text-decoration:line-through;color:#94A3B8}
+textarea.hand::placeholder{color:#CBD5E1;font-family:inherit}
 .pline .mic{width:44px;height:44px;background:transparent;color:#6B7280;margin-bottom:3px}
 .pbox{width:30px;height:30px;flex-shrink:0;border-radius:6px;border:2px solid #9CA3AF;background:#fff;color:#fff;font-weight:800;font-size:18px;margin-bottom:9px;padding:0}
 .pbox.on{background:#16A34A;border-color:#16A34A}
@@ -335,15 +341,20 @@ input.hand::placeholder{color:#CBD5E1;font-family:inherit}
 .pnote{margin-top:16px;border:1px solid #9CA3AF;background:#F3F4F6;border-radius:4px;padding:12px 16px;text-align:center;font-style:italic;color:#374151}
 .pintro{margin:0 0 8px;font-size:17px;line-height:1.5;color:#374151}
 .ptablewrap{overflow-x:auto}
-.ptable{width:100%;border-collapse:collapse;min-width:480px}
+.ptable{width:100%;border-collapse:collapse;min-width:480px;table-layout:fixed}
+.ptable th{position:relative}
+.colgrip{position:absolute;top:0;right:-9px;width:18px;height:100%;cursor:col-resize;z-index:2;touch-action:none;display:flex;justify-content:center}
+.colgrip::after{content:'';width:4px;height:100%;background:#94A3B8;border-radius:2px}
+.colgrip.on::after,.colgrip:hover::after{background:#60A5FA}
+.ptable td{vertical-align:top}
 .ptable th{background:#1F2937;color:#fff;text-align:left;padding:10px 12px;font-size:15px}
-.ptable td{border:1px solid #6B7280;padding:0 8px;height:54px}
-.ptable td input.hand{width:100%;font-size:19px}
-.ptable td.gap{font-weight:800;font-size:17px;white-space:nowrap;width:110px}
+.ptable td{border:1px solid #6B7280;padding:0 8px;height:54px;overflow:hidden}
+.ptable td textarea.hand{width:100%;font-size:19px}
+.ptable td.gap{padding-top:12px;font-weight:800;font-size:17px;white-space:nowrap;width:110px}
 .gap.big{color:#B91C1C}.gap.some{color:#B45309}.gap.good{color:#15803D}
 .djdot{display:inline-block;width:7px;height:7px;border-radius:999px;background:#7C3AED;margin-left:3px;vertical-align:top}
 .dot.dj{background:#7C3AED;border-radius:999px}
-@media (max-width:600px){.paper{padding:18px 16px 24px}.pdate{font-size:22px;flex-wrap:wrap}.pdate em{font-size:19px}.plabel{font-size:14px}input.hand{font-size:19px}.pline{flex-wrap:wrap}.pline .plabel{padding-bottom:0;width:100%;padding-top:8px}}
+@media (max-width:600px){.paper{padding:18px 16px 24px}.pdate{font-size:22px;flex-wrap:wrap}.pdate em{font-size:19px}.plabel{font-size:14px}textarea.hand{font-size:19px}.pline{flex-wrap:wrap}.pline .plabel{padding-bottom:0;width:100%;padding-top:8px}}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:14px 22px;border-radius:14px;font-weight:600;z-index:60}
 /* Today screen: fit everything on one tablet screen, no page scrolling */
 @media (min-width:761px){
