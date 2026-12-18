@@ -278,7 +278,7 @@ public class MainActivity extends Activity {
         if (requestCode != REQ_MIC) return;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
             if (afterMicGranted != null) { Runnable r = afterMicGranted; afterMicGranted = null; r.run(); } else beginTranscribe();
-        } else tx("error", "The app needs the microphone to record the class. Tap Record again and choose Allow.");
+        } else { afterMicGranted = null; speechJs("__speech", ""); tx("error", "The app needs the microphone. Tap the mic again and choose Allow."); }
     }
 
     private File attDir() { File d = new File(getFilesDir(), "att"); if (!d.exists()) d.mkdirs(); return d; }
@@ -626,6 +626,55 @@ public class MainActivity extends Activity {
 
     private void closeQuietly(ParcelFileDescriptor p) { try { p.close(); } catch (Exception ignored) { } }
 
+    private SpeechRecognizer quickRec;
+    private void speechJs(String fn, String text) { web.evaluateJavascript("window." + fn + " && window." + fn + "(" + org.json.JSONObject.quote(text == null ? "" : text) + ")", null); }
+
+    /** One short dictation into a field, right inside the app (no popup). Falls back to the Google voice popup. */
+    private void quickListen() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { speechPopup(); return; }
+        if (quickRec != null) { try { quickRec.cancel(); quickRec.destroy(); } catch (Exception ignored) { } }
+        quickRec = SpeechRecognizer.createSpeechRecognizer(this);
+        final boolean[] gotText = {false};
+        quickRec.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle b) { }
+            @Override public void onBeginningOfSpeech() { }
+            @Override public void onRmsChanged(float v) { }
+            @Override public void onBufferReceived(byte[] b) { }
+            @Override public void onEndOfSpeech() { }
+            @Override public void onEvent(int t, Bundle b) { }
+            @Override public void onPartialResults(Bundle b) {
+                ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (r != null && !r.isEmpty() && r.get(0).length() > 0) { gotText[0] = true; speechJs("__speechPartial", r.get(0)); }
+            }
+            @Override public void onResults(Bundle b) {
+                ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                speechJs("__speech", r != null && !r.isEmpty() ? r.get(0) : "");
+                endQuick();
+            }
+            @Override public void onError(int e) {
+                endQuick();
+                if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { speechJs("__speech", ""); Toast.makeText(MainActivity.this, "Allow the microphone: Settings > Apps > Today > Permissions", Toast.LENGTH_LONG).show(); return; }
+                if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) { speechJs("__speech", ""); Toast.makeText(MainActivity.this, "Didn't hear anything. Tap the mic and talk.", Toast.LENGTH_SHORT).show(); return; }
+                if (!gotText[0]) speechPopup(); else speechJs("__speech", "");
+            }
+        });
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
+        try { quickRec.startListening(i); } catch (Exception ex) { endQuick(); speechPopup(); }
+    }
+    private void endQuick() { if (quickRec != null) { try { quickRec.destroy(); } catch (Exception ignored) { } quickRec = null; } }
+    private void speechPopup() {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Say it");
+        try { startActivityForResult(i, REQ_SPEECH); }
+        catch (Exception e) { Toast.makeText(this, "Voice typing isn't set up. Use the mic on the keyboard.", Toast.LENGTH_LONG).show(); speechJs("__speech", ""); }
+    }
+
     private void needMic(Runnable r) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             afterMicGranted = r;
@@ -642,20 +691,10 @@ public class MainActivity extends Activity {
 
     private class Bridge {
         @JavascriptInterface
-        public void listen() {
-            runOnUiThread(() -> {
-                Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
-                i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Say it");
-                try {
-                    startActivityForResult(i, REQ_SPEECH);
-                } catch (Exception e) {
-                    Toast.makeText(MainActivity.this, "Use the mic on the keyboard instead", Toast.LENGTH_SHORT).show();
-                    web.evaluateJavascript("window.__speech && window.__speech('')", null);
-                }
-            });
-        }
+        public void listen() { runOnUiThread(() -> needMic(MainActivity.this::quickListen)); }
+
+        @JavascriptInterface
+        public void stopListen() { runOnUiThread(() -> { if (quickRec != null) { try { quickRec.stopListening(); } catch (Exception ignored) { } } }); }
 
         /** days: comma list of 1=Sun..7=Sat (java.util.Calendar). Creates a repeating alarm in the Clock app. */
         @JavascriptInterface
