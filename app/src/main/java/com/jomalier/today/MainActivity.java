@@ -151,7 +151,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        web.evaluateJavascript("(function(){var o=document.querySelector('.overlay');if(o){o.parentNode.innerHTML='';return 'closed';}if(location.hash&&location.hash!=='#today'){location.hash='#today';return 'home';}return 'exit';})()",
+        web.evaluateJavascript("(function(){if(window.__back)return window.__back();var o=document.querySelector('.overlay');if(o){o.parentNode.innerHTML='';return 'closed';}if(location.hash&&location.hash!=='#today'){location.hash='#today';return 'home';}return 'exit';})()",
                 value -> { if (value != null && value.contains("exit")) MainActivity.super.onBackPressed(); });
     }
 

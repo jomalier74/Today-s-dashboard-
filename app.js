@@ -77,6 +77,10 @@ S.attachments = S.attachments || [];
 S.tutorLog = S.tutorLog || [];
 S.diary = S.diary || {};
 S.myday = S.myday || {};
+if (!Array.isArray(S.reminders)) S.reminders = [
+  { id: uid(), emoji: '⏰', text: 'Wake up', time: S.settings.wake || '07:00', days: [1, 2, 3, 4, 5], date: '', on: true, alarm: true },
+  { id: uid(), emoji: '📚', text: 'Study time', time: S.settings.study || '15:30', days: [1, 2, 3, 4], date: '', on: true, alarm: false }
+];
 S.timelog = S.timelog || {};
 S.settings.goals = S.settings.goals || [];
 S.settings.schedule.forEach((c) => { if (!c.id) c.id = uid(); });
@@ -393,7 +397,8 @@ function checkAlarms() {
       showOverlay(`<h2 class="title">In 15 minutes</h2><p class="sub" style="font-size:18px">${esc(e.title)} at ${fmt12(e.time)}</p><div class="row"><button class="btn" data-a="ovl-close">OK</button></div>`);
     }
   });
-  list.forEach((a) => {
+  const list2 = S.reminders.filter((r) => r.on && (r.date ? r.date === d : (r.days || []).includes(wd))).map((r) => ({ k: r.id, time: r.time, on: true, title: (r.emoji || '🔔') + ' ' + r.text, msg: r.alarm ? 'Time to get going!' : 'Reminder', go: /wake/i.test(r.text) ? 'morning' : 'today' }));
+  list2.forEach((a) => {
     const id = d + a.k;
     if (a.on && a.time === hm && !S.alarmsFired[id]) {
       S.alarmsFired = { [id]: true }; save({ noPush: true }); Sound.chime(4);
@@ -405,7 +410,8 @@ function checkAlarms() {
 // ---------- views ----------
 let route = 'today';
 const learnState = { deck: null, mode: null };
-const NAV = [['today', 'Home', IC.home], ['classes', 'Classes', IC.school], ['homework', 'Homework', IC.hw], ['notes', 'Notes', IC.note], ['calendar', 'Calendar', IC.today], ['tutor', 'AI Tutor', IC.tutor], ['files', 'Files', IC.clip], ['learn', 'Flashcards', IC.learn], ['lectures', 'Recordings', IC.rec], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
+const NAV = [['today', 'Home', IC.home], ['calendar', 'Calendar', IC.today], ['school', 'School', IC.school], ['learn', 'Study', IC.learn], ['tutor', 'AI Helper', IC.tutor], ['homework', 'Homework', IC.hw], ['notes', 'Notes', IC.note], ['lectures', 'Recordings', IC.rec], ['files', 'Files', IC.clip], ['classes', 'Edit classes', IC.school], ['dump', 'Brain dump', IC.dump], ['morning', 'Morning', IC.sun], ['progress', 'Progress', IC.chart], ['settings', 'Settings', IC.gear]];
+const MAIN = ['today', 'calendar', 'school', 'learn', 'tutor'];
 
 function header(title, sub) {
   return `<div class="row between wrap"><div><div class="sub">${sub || new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div><h1 class="title">${title}</h1></div>
@@ -503,7 +509,52 @@ function stepAction(stepText) {
   if (/outline|draft|write|key points|notes|brain-dump ideas/i.test(stepText)) return ['go-notes', 'Open notes'];
   return ['timer', T.running ? 'Pause sprint' : 'Start sprint'];
 }
-V.today = () => {
+function doNowHTML() {
+  const nn = nowNext(), t = currentTask();
+  // DO THIS NOW
+  let now;
+  resetChecksIfNewDay();
+  const firstCls = classesOn(todayStr())[0];
+  const mEnd = firstCls ? toMin(firstCls.time) : toMin('09:00');
+  const wd = new Date().getDay();
+  const mSteps = [...S.settings.morning.map((t, i) => ({ k: 'morning', i, t })), ...S.settings.bag.map((t, i) => ({ k: 'bag', i, t }))];
+  const mNext = mSteps.find((x) => !S.checks[x.k][x.i]);
+  const mDone = mSteps.filter((x) => S.checks[x.k][x.i]).length;
+  const morningTime = (firstCls || (wd >= 1 && wd <= 5)) && nowMin() >= toMin(S.settings.wake) - 30 && nowMin() < mEnd && mSteps.length;
+  if (morningTime && mNext) {
+    now = `<div class="lbl">GOOD MORNING${S.settings.name ? ', ' + esc(S.settings.name).toUpperCase() : ''}</div><div class="dn-title">${mNext.k === 'bag' ? 'Bag check' : 'Morning routine'}</div><div class="dn-step">Step ${mDone + 1} of ${mSteps.length}: ${esc(mNext.t)}</div><div class="dn-bar"><i style="width:${mDone / mSteps.length * 100}%"></i></div>
+      <div class="row" style="gap:12px"><button class="btn green" data-a="mcheck" data-k="${mNext.k}" data-i="${mNext.i}">Done, next step</button><a class="btn ghostw" href="#morning">See the whole list</a></div>`;
+  } else if (morningTime && !mNext) {
+    now = `<div class="lbl">MORNING DONE</div><div class="dn-title">All set for school!</div><div class="dn-step">${firstCls ? esc(firstCls.name) + ' starts at ' + m2t(toMin(firstCls.time)) + '.' : 'Have a great day.'} You earned +20 pts.</div><div class="dn-bar"><i style="width:100%"></i></div>`;
+  } else if (nn.now) {
+    const pct = Math.min(100, Math.round((nowMin() - nn.start) / (nn.end - nn.start) * 100));
+    const c = nn.now, sub = [c.room ? 'Room ' + c.room : '', c.teacher || ''].filter(Boolean).join(' · ');
+    const dueN = S.tasks.filter((x) => x.subject.toLowerCase() === c.name.toLowerCase()).length;
+    const filesN = S.attachments.filter((a) => a.classId === c.id).length;
+    now = `<div class="row" style="gap:12px"><span class="lbl">RIGHT NOW</span>${sub ? `<span class="small" style="color:#CBD5E1;font-weight:600">${esc(sub)}</span>` : ''}</div>
+    <button class="dn-open" data-a="open-class" data-id="${c.id}"><span class="dn-title">${esc(c.name)}</span><span class="opentag">Open class ${I('<path d="M9 6l6 6-6 6"/>', 16)}</span></button>
+    <div class="dn-step">Class until ${m2t(nn.end)}. Phone away, pay attention.</div><div class="dn-bar"><i style="width:${pct}%"></i></div>
+    <div class="row wrap" style="gap:10px"><a class="btn white" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:#DC2626" href="#record" data-cls-hint="${c.id || ''}">${I(IC.rec, 20)} Record this class</a>
+      <button class="btn dnsmall" data-a="cls-hw" data-id="${c.id}" data-name="${esc(c.name)}">${I(IC.plus, 18)} Homework</button>
+      <button class="btn dnsmall" data-a="hw-class" data-name="${esc(c.name)}">${I(IC.hw, 18)} Homework${dueN ? `<span class="dnbadge" style="background:#F97316;color:#fff">${dueN} due</span>` : ''}</button>
+      <button class="btn dnsmall" data-a="att-all" data-cls="${c.id}">${I(IC.clip, 18)} Files${filesN ? `<span class="dnbadge">${filesN}</span>` : ''}</button></div>`;
+  } else if (t) {
+    const idx = t.steps.findIndex((x) => !x.done);
+    if (idx === -1) {
+      now = `<div class="lbl">DO THIS NOW</div><div class="dn-title">${esc(t.subject)}: ${esc(t.title)}</div><div class="dn-step">All steps done. Pack it and turn it in!</div><div class="dn-bar"><i style="width:100%"></i></div>
+        <div class="row" style="gap:12px"><button class="btn white" data-a="finish" data-t="${t.id}">Turned in!</button><a class="btn ghostw" href="#homework">Pick the next one</a></div>`;
+    } else {
+      const [act, lab] = stepAction(t.steps[idx].t);
+      now = `<div class="lbl">DO THIS NOW</div><div class="dn-title">${esc(t.subject)}: ${esc(t.title)}</div><div class="dn-step">Step ${idx + 1} of ${t.steps.length}: ${esc(t.steps[idx].t)}</div><div class="dn-bar"><i style="width:${idx / t.steps.length * 100}%"></i></div>
+        <div class="row" style="gap:12px"><button class="btn white" data-a="${act}">${lab}</button><button class="btn green" data-a="step" data-t="${t.id}" data-i="${idx}">Done, next step</button></div>`;
+    }
+  } else {
+    now = `<div class="lbl">DO THIS NOW</div><div class="dn-title">Nothing assigned yet</div><div class="dn-step">Add today's homework, or review your flashcards.</div>
+      <div class="row" style="gap:12px"><button class="btn white" data-a="add-hw">Add homework</button><button class="btn ghostw" data-a="fc-create">Flashcards</button></div>`;
+  }
+  return now;
+}
+V.oldtoday = () => {
   const nn = nowNext(), l = logDay(), goal = S.settings.sprintGoal, unlocked = l.sprints >= goal;
   const t = currentTask(), name = S.settings.name ? ', ' + esc(S.settings.name) : '';
   const nowT = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -594,6 +645,207 @@ V.today = () => {
         <a class="tool light" href="#dump"><span style="color:#D97706">${I(IC.dump, 30)}</span><b>Brain dump</b><span class="small muted">${S.dumps.filter((x) => !x.done).length} parked for free time</span></a>
       </div>
     </div>
+  </div>`;
+};
+
+// ---------- alarms & reminders ----------
+const DSHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function remWhen(r) {
+  if (r.date) { const d = r.date === todayStr() ? 'Today' : r.date === addDays(1) ? 'Tomorrow' : new Date(r.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); return d; }
+  const ds = (r.days || []).slice().sort();
+  if (ds.length === 7) return 'Every day';
+  if (ds.join() === '1,2,3,4,5') return 'Mon–Fri';
+  if (ds.join() === '0,6') return 'Weekends';
+  return ds.length ? ds.map((d) => DSHORT[d]).join(' ') : 'Once';
+}
+function remsSorted() {
+  const t = todayStr();
+  return S.reminders.filter((r) => !r.date || r.date >= t).sort((a, b) => (a.date || '0') === (b.date || '0') ? a.time.localeCompare(b.time) : (a.date || '0').localeCompare(b.date || '0'));
+}
+function remToClock(r) {
+  if (!window.Android || !window.Android.setAlarm || !r.time) return false;
+  if (r.date && r.date !== todayStr() && r.date !== addDays(1)) return false;
+  const [h, m] = r.time.split(':').map(Number);
+  try { return window.Android.setAlarm(h, m, (r.emoji ? r.emoji + ' ' : '') + r.text, (r.days || []).map((d) => d + 1).join(',')); } catch (e) { return false; }
+}
+function openReminder(id) {
+  const r = S.reminders.find((x) => x.id === id) || { id: '', emoji: '🔔', text: '', time: '16:00', days: [], date: todayStr(), on: true, alarm: false };
+  showOverlay(`<div class="row between"><h2 class="title">${r.id ? 'Edit' : 'New'} alarm or reminder</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
+  <form data-form="rem" data-id="${r.id}" style="display:flex;flex-direction:column;gap:14px">
+    <label class="f">What<span class="row" style="gap:8px"><input name="text" data-remtext value="${esc(r.text)}" placeholder="Take meds" required style="font-size:20px;min-height:56px">${mic('[data-remtext]')}</span></label>
+    <div class="row wrap" style="gap:12px"><label class="f">Time<input type="time" name="time" value="${r.time}" required style="font-size:22px;min-height:56px;width:auto"></label>
+    <label class="f">Type<span class="row" style="gap:8px"><button type="button" class="chipbtn ${r.alarm ? 'on' : ''}" data-a="rem-kind" data-v="1">⏰ Alarm</button><button type="button" class="chipbtn ${r.alarm ? '' : 'on'}" data-a="rem-kind" data-v="0">🔔 Reminder</button></span><input type="hidden" name="alarm" value="${r.alarm ? 1 : 0}"></label></div>
+    <div class="f">Repeat on <span class="row wrap" style="gap:6px">${DSHORT.map((d, i) => `<button type="button" class="chipbtn ${(r.days || []).includes(i) ? 'on' : ''}" data-a="rem-day" data-d="${i}">${d}</button>`).join('')}</span><input type="hidden" name="days" value="${(r.days || []).join(',')}"></div>
+    <label class="f">…or just once on<input type="date" name="date" value="${r.date || ''}" style="width:auto;min-height:48px"></label>
+    <div class="row" style="gap:10px"><button class="btn green" type="submit" style="flex:1;min-height:58px;font-size:19px">Save</button>${r.id ? `<button type="button" class="btn ghost" data-a="rem-del" data-id="${r.id}">Delete</button>` : ''}</div>
+    ${window.Android ? '<div class="small muted">Alarms also go in the Clock app so they ring when this app is closed.</div>' : ''}
+  </form>`);
+}
+
+// ---------- Add anything: one sentence ----------
+const ADD = { text: '', kind: 'hw', title: '', subject: '', date: '', time: '', days: [], remind: 'before', q: '', a: '', manual: {} };
+function aTime(t, morning) {
+  let m = t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?=\W|$)/);
+  if (!m) m = t.match(/\bat\s+(\d{1,2})(?::(\d{2}))?\b/);
+  if (!m) m = t.match(/\b(\d{1,2}):(\d{2})\b/);
+  if (!m) { if (/\bnoon\b/.test(t)) return '12:00'; if (/\btonight\b/.test(t)) return '19:00'; return ''; }
+  let h = +m[1]; const mi = +(m[2] || 0); const ap = (m[3] || '').replace(/\./g, '');
+  if (h > 23 || mi > 59) return '';
+  if (ap === 'pm' && h < 12) h += 12; else if (ap === 'am' && h === 12) h = 0; else if (!ap && !morning && h >= 1 && h <= 6) h += 12;
+  return pad(h) + ':' + pad(mi);
+}
+function aDays(t) {
+  if (/\b(school days|weekdays|week days|mon(day)?\s*(-|–|to)\s*fri(day)?)\b/.test(t)) return [1, 2, 3, 4, 5];
+  if (/\b(every ?day|daily|each day)\b/.test(t)) return [0, 1, 2, 3, 4, 5, 6];
+  if (/\bweekends?\b/.test(t)) return [0, 6];
+  const m = t.match(/\bevery\s+((?:(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*(?:\s*(?:,|and)\s*)?)+)/);
+  if (m) return [...new Set((m[1].match(/(sun|mon|tue|wed|thu|fri|sat)/g) || []).map((d) => DAYS.indexOf(d)))].sort();
+  return [];
+}
+function addParse(raw) {
+  const t = raw.toLowerCase().trim(); ADD.text = raw;
+  let kind = 'hw';
+  const card = raw.match(/^(.{2,80}?)\s+(?:means|=|is defined as|stands for)\s+(.+)$/i);
+  if (/\b(wake me|wake up|alarm)\b/.test(t)) kind = 'alarm';
+  else if (/\bremind me\b|\breminder\b/.test(t)) kind = 'rem';
+  else if (card) kind = 'card';
+  else if (typeFromText(t) || /\bdue\b|\bhomework\b|\bhw\b/.test(t)) kind = 'hw';
+  else if (aTime(t)) kind = 'event';
+  else if (subjectFromText(t)) kind = 'hw';
+  else kind = dueFromText(t) ? 'event' : 'rem';
+  if (!ADD.manual.kind) ADD.kind = kind;
+  if (!ADD.manual.time) ADD.time = aTime(t, ADD.kind === 'alarm') || (ADD.kind === 'alarm' ? '07:00' : '');
+  if (!ADD.manual.date) ADD.date = dueFromText(t) || (ADD.kind === 'hw' ? addDays(1) : todayStr());
+  if (!ADD.manual.days) ADD.days = aDays(t);
+  if (!ADD.manual.subject) ADD.subject = subjectFromText(t);
+  if (card) { ADD.q = card[1].trim(); ADD.a = card[2].trim(); }
+  let title = raw.replace(/\b(remind me( to)?|wake me( up)?|set (an )?alarm( for)?|alarm( for)?)\b/gi, ' ')
+    .replace(/\b(at\s+)?\d{1,2}(:\d{2})?\s*(a\.?m\.?|p\.?m\.?)(?=\W|$)/gi, ' ').replace(/\bat\s+\d{1,2}(:\d{2})?\b/gi, ' ').replace(/\b\d{1,2}:\d{2}\b/g, ' ')
+    .replace(/\b(on\s+)?(school days|weekdays|every ?day|daily|weekends?)\b/gi, ' ').replace(/\bevery\s+(sun|mon|tue|wed|thu|fri|sat)[a-z]*/gi, ' ');
+  title = cleanTitle(title).replace(/^(to|at|on)\s+/i, '');
+  ADD.title = title ? title.charAt(0).toUpperCase() + title.slice(1) : '';
+  if (ADD.kind === 'alarm' && (!ADD.title || /^up$/i.test(ADD.title))) ADD.title = 'Wake up';
+}
+const ADDKINDS = [['hw', '📚 Homework'], ['event', '📅 Calendar'], ['rem', '🔔 Reminder'], ['alarm', '⏰ Alarm'], ['card', '🃏 Flashcard']];
+function addPreviewHTML() {
+  if (!ADD.text.trim()) return '<div class="small muted">Examples: “bio test friday” · “dentist tuesday 3pm” · “wake me up at 7 on school days” · “remind me to call grandma at 6” · “mitosis means cell division”</div>';
+  const k = ADD.kind, chip = (a, v, l, on) => `<button type="button" class="chipbtn ${on ? 'on' : ''}" data-a="${a}" data-v="${esc(v)}">${l}</button>`;
+  let h = `<div class="addsec">THE APP UNDERSTOOD — tap to change</div><div class="row wrap" style="gap:8px">${ADDKINDS.map(([v, l]) => chip('add-kind', v, l, k === v)).join('')}</div>`;
+  if (k === 'card') {
+    h += `<label class="f">Front<input type="text" data-addf="q" value="${esc(ADD.q)}"></label><label class="f">Back<input type="text" data-addf="a" value="${esc(ADD.a)}"></label>`;
+  } else {
+    h += `<label class="f">${k === 'hw' ? 'Homework' : 'What'}<input type="text" data-addf="title" value="${esc(ADD.title)}" style="font-size:18px"></label>`;
+    if (k === 'hw') h += `<div class="f">Class<span class="row wrap" style="gap:6px">${classList().map((c) => chip('add-subj', c, esc(c), ADD.subject === c)).join('')}${chip('add-subj', '', 'Other', !ADD.subject)}</span></div>`;
+    if (k !== 'alarm' || !ADD.days.length) h += `<div class="row wrap" style="gap:12px"><label class="f">${k === 'hw' ? 'Due' : 'Day'}<input type="date" data-addf="date" value="${ADD.date}" style="width:auto;min-height:48px"></label>${k !== 'hw' ? `<label class="f">Time<input type="time" data-addf="time" value="${ADD.time}" style="width:auto;min-height:48px"></label>` : ''}</div>`;
+    else h += `<label class="f">Time<input type="time" data-addf="time" value="${ADD.time}" style="width:auto;min-height:48px"></label>`;
+    if (k === 'alarm' || k === 'rem') h += `<div class="f">Repeat<span class="row wrap" style="gap:6px">${DSHORT.map((d, i) => chip('add-day', i, d, ADD.days.includes(i))).join('')}</span></div>`;
+    if (k === 'hw' || k === 'event') h += `<div class="f">Remind me<span class="row wrap" style="gap:6px">${[['before', 'The day before'], ['morning', 'Morning of'], ['no', 'No']].map(([v, l]) => chip('add-remind', v, l, ADD.remind === v)).join('')}</span></div>`;
+  }
+  return h;
+}
+function openAdd(listen, preset) {
+  Object.assign(ADD, { text: '', kind: 'hw', title: '', subject: '', date: '', time: '', days: [], remind: 'before', q: '', a: '', manual: {} });
+  if (preset && preset.subject) { ADD.subject = preset.subject; ADD.manual.subject = true; }
+  showOverlay(`<div class="row between"><h2 class="title">Add anything</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
+  <form data-form="addany" style="display:flex;flex-direction:column;gap:12px">
+    <div class="small muted" style="margin-top:-8px">Type or tap 🎤 and say it in one sentence.</div>
+    <div class="addbox"><textarea rows="1" class="hand" data-addtext placeholder="${preset && preset.subject ? 'e.g. lab report due monday' : 'e.g. bio test friday at 9'}" autocomplete="off" enterkeyhint="done"></textarea>${mic('[data-addtext]')}</div>
+    <div data-addprev style="display:flex;flex-direction:column;gap:10px">${addPreviewHTML()}</div>
+    <div class="row" style="gap:10px"><button class="btn green" type="submit" style="flex:1;min-height:60px;font-size:20px">${I(IC.check, 22)} Save</button><button type="button" class="btn ghost" data-a="ovl-close" style="min-height:60px">Cancel</button></div>
+  </form>`);
+  document.querySelector('.overlay .card').style.maxWidth = '720px';
+  setTimeout(() => { const ta = document.querySelector('.overlay [data-addtext]'); if (!ta) return; ta.focus(); if (listen) { const m = document.querySelector('.overlay [data-a=mic]'); if (m) m.click(); } }, 60);
+}
+function addRepaint() { const p = document.querySelector('.overlay [data-addprev]'); if (p) p.innerHTML = addPreviewHTML(); }
+function addSave() {
+  const k = ADD.kind, title = (ADD.title || ADD.text).trim(); if (!ADD.text.trim() && !title) return toast('Type or say something first');
+  const remFor = (label, date, time) => {
+    if (ADD.remind === 'no') return;
+    const d = ADD.remind === 'before' ? dstr(new Date(new Date(date + 'T00:00').getTime() - 86400000)) : date;
+    if (d < todayStr()) return;
+    S.reminders.push({ id: uid(), emoji: '🔔', text: label, time: ADD.remind === 'before' ? '19:00' : '07:30', days: [], date: d, on: true, alarm: false });
+  };
+  if (k === 'card') {
+    if (!ADD.q || !ADD.a) return toast('Fill in the front and back');
+    let d = S.decks.find((x) => ADD.subject && x.name.toLowerCase().startsWith(ADD.subject.toLowerCase())) || S.decks[0];
+    if (!d) { d = { id: uid(), name: ADD.subject || 'My cards', cards: [], best: { match: 0, speed: 0 } }; S.decks.push(d); }
+    d.cards.push({ id: uid(), q: ADD.q, a: ADD.a, box: 1, right: 0, missed: 0 }); toast('Flashcard added to ' + d.name);
+  } else if (k === 'hw') {
+    const type = typeFromText(ADD.text.toLowerCase()) || 'other', ty = STEP_TEMPLATES[type] ? type : 'other';
+    S.tasks.push({ id: uid(), subject: ADD.subject || 'Other', title, type: ty, due: ADD.date || addDays(1), steps: STEP_TEMPLATES[ty].map((t) => ({ t, done: false })) });
+    remFor((ADD.subject ? ADD.subject + ': ' : '') + title, ADD.date || addDays(1)); toast('Homework added');
+  } else if (k === 'event') {
+    S.events.push({ id: uid(), title, date: ADD.date || todayStr(), time: ADD.time || '' });
+    remFor(title + (ADD.time ? ' at ' + fmt12(ADD.time) : ''), ADD.date || todayStr()); toast('Added to the calendar');
+  } else {
+    if (!ADD.time) return toast('Pick a time');
+    const r = { id: uid(), emoji: k === 'alarm' ? '⏰' : '🔔', text: title || (k === 'alarm' ? 'Alarm' : 'Reminder'), time: ADD.time, days: ADD.days.slice(), date: ADD.days.length ? '' : (ADD.date || todayStr()), on: true, alarm: k === 'alarm' };
+    S.reminders.push(r); const clk = remToClock(r);
+    toast((k === 'alarm' ? 'Alarm' : 'Reminder') + ' set for ' + fmt12(r.time) + (clk ? ' (also in Clock app)' : ''));
+  }
+  save(); closeOverlay(); render();
+}
+
+// ---------- new Home ----------
+function greetWord() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
+V.today = () => {
+  const d = todayStr(), x = mydayOf(d), name = S.settings.name ? ', ' + esc(S.settings.name) : '';
+  const up = upcomingToday(), rems = remsSorted().slice(0, 4);
+  return `<div class="shome">
+    <div class="card hclock">
+      <div class="row between"><span class="lbl" style="color:#1D4ED8">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}</span>
+        <span class="clockpick" role="group" aria-label="Clock style">${[['digital', 'Digital'], ['analog', 'Analog'], ['words', 'Words']].map(([k, n]) => `<button class="${(S.settings.clockStyle || 'digital') === k ? 'on' : ''}" aria-pressed="${(S.settings.clockStyle || 'digital') === k}" data-a="clockstyle" data-v="${k}">${n}</button>`).join('')}</span></div>
+      <div class="wallclock">${clockFace()}</div>
+      <div class="hgreet">${greetWord()}${name} 👋 You’ve got this.</div>
+    </div>
+    <div class="donow">${doNowHTML()}<div class="hnext"><b>Next:</b> ${up.length ? up.map((u) => `${m2t(u.m)} ${esc(u.label)}`).join(' · ') : 'Nothing else today'}</div></div>
+    <div class="card hthree">
+      <div class="row between"><span class="lbl" style="color:#4338CA">MY 3 THINGS TODAY</span><a class="small" href="#calendar" data-a="cal-today-go">Open My day ›</a></div>
+      ${x.tasks.map((t, i) => `<div class="h3row"><button type="button" class="pbox ${t.done ? 'on' : ''}" data-a="h-done" data-i="${i}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}">${t.done ? '✓' : ''}</button>
+        <input class="h3in ${t.done ? 'struck' : ''}" data-h3="${i}" value="${esc(t.t)}" placeholder="${i === 0 ? 'Type a thing to do today' : ''}" autocomplete="off" aria-label="Thing ${i + 1}">
+        <span class="small muted">${t.took ? 'took ' + esc(t.took) : t.guess ? '~' + esc(t.guess) : ''}</span></div>`).join('')}
+    </div>
+    <div class="card hrem">
+      <div class="row between"><span class="lbl" style="color:#B45309">ALARMS &amp; REMINDERS</span><button class="btn soft sm" data-a="rem-new">${I(IC.plus, 18)} Add</button></div>
+      ${rems.length ? rems.map((r) => `<div class="hremrow"><button class="hremmain" data-a="rem-edit" data-id="${r.id}"><span class="hremem">${r.emoji || '🔔'}</span><span><b>${fmt12(r.time)} · ${esc(r.text)}</b><br><span class="small muted">${remWhen(r)}</span></span></button>
+        <button class="switch ${r.on ? 'on' : ''}" role="switch" aria-checked="${!!r.on}" aria-label="${esc(r.text)} on or off" data-a="rem-toggle" data-id="${r.id}"><i></i></button></div>`).join('') : '<div class="small muted">No alarms yet. Tap Add, or say “wake me up at 7 on school days” below.</div>'}
+      ${S.reminders.length > 4 ? `<button class="small" style="border:0;background:none;color:#2563EB;font-weight:700;text-align:left;padding:6px 0" data-a="rem-all">See all ${S.reminders.length}</button>` : ''}
+    </div>
+    <div class="addbar"><button class="addbar-main" data-a="add-any"><span class="addplus">+</span><span>Add anything… “bio test friday”, “dentist tue 3pm”</span></button><button class="addbar-mic" aria-label="Say it" data-a="add-any-mic">${I(IC.mic, 26)}</button></div>
+  </div>`;
+};
+
+// ---------- School ----------
+let schoolSel = '';
+V.school = () => {
+  const list = activeClasses();
+  if (!list.find((c) => c.id === schoolSel)) { const nn = nowNext(); schoolSel = (nn.now && nn.now.id) || (list[0] && list[0].id) || ''; }
+  const c = list.find((x) => x.id === schoolSel);
+  const COLORS = ['#4338CA', '#EA580C', '#0F766E', '#B45309', '#BE185D', '#0369A1', '#4D7C0F'];
+  const left = `<div class="card sclist"><span class="lbl" style="color:#4338CA">MY CLASSES</span>
+    ${list.map((k, i) => `<button class="scitem ${k.id === schoolSel ? 'on' : ''}" data-a="sc-pick" data-id="${k.id}"><i style="background:${COLORS[i % COLORS.length]}"></i><span><b>${esc(k.name)}</b><br><span class="small muted">${classDays(k).map((d) => DSHORT[d]).join(' ')}${k.time ? ' · ' + fmt12(k.time).replace(':00', '') : ''}</span></span></button>`).join('') || '<div class="small muted">No classes yet.</div>'}
+    <a class="small" href="#classes" style="font-weight:700">+ Add or edit classes</a></div>`;
+  if (!c) return `<div class="school">${left}<div class="card"><h2>Add your classes</h2><p class="sub">Tap “Add or edit classes”.</p></div></div>`;
+  const hw = S.tasks.filter((t) => t.subject.toLowerCase() === c.name.toLowerCase()).sort((a, b) => a.due.localeCompare(b.due));
+  const recs = S.lectures.filter((x) => x.classId === c.id).sort((a, b) => b.date - a.date);
+  const files = S.attachments.filter((a) => a.classId === c.id).length;
+  const sub = [c.teacher, c.room ? 'Room ' + c.room : ''].filter(Boolean).join(' · ');
+  const dueTxt = (d) => d === todayStr() ? 'today' : d === addDays(1) ? 'tomorrow' : new Date(d + 'T00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  return `<div class="school">${left}
+    <div class="card scmain">
+      <div class="row between wrap" style="gap:12px"><div><h1 class="title" style="font-size:30px">${esc(c.name)}</h1><div class="small muted">${esc(sub)}${sub ? ' · ' : ''}<a href="#classes" data-a="open-class" data-id="${c.id}" style="font-weight:700">More ▾</a></div></div>
+        <a class="recbig" href="#record" data-cls-hint="${c.id}"><span></span>Record class</a></div>
+      <div class="scgrid">
+        <div><div class="row between"><span class="lbl" style="color:#EA580C">TO DO</span><button class="btn soft sm" data-a="sc-add" data-name="${esc(c.name)}">${I(IC.plus, 16)} Add</button></div>
+          ${hw.length ? hw.map((t) => { const n = t.steps.filter((s) => s.done).length; return `<div class="scrow"><span class="scic">${t.type === 'test' ? '📝' : '📄'}</span><span style="flex:1"><b>${esc(t.title)}</b><br><span class="small muted">Due ${dueTxt(t.due)} · step ${Math.min(n + 1, t.steps.length)} of ${t.steps.length}</span></span>${t.type === 'test' ? '<button class="btn soft sm" data-a="quiz-me">Quiz me</button>' : `<a class="btn soft sm" href="#homework" data-a="hw-class" data-name="${esc(c.name)}">Open</a>`}</div>`; }).join('') : '<div class="small muted" style="padding:8px 0">Nothing due. 🎉</div>'}</div>
+        <div><span class="lbl" style="color:#DC2626">RECORDINGS</span>
+          ${recs.length ? recs.slice(0, 5).map((L) => `<div class="scrow"><span class="scic">🎙️</span><span style="flex:1"><b>${new Date(L.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${esc(L.title)}</b><br><span class="small muted">${Math.max(1, Math.round((L.ms || 0) / 60000))} min${L.sum && L.sum.terms && L.sum.terms.length ? ' · ' + L.sum.terms.length + ' key terms' : ''}</span></span><button class="btn soft sm" data-a="lec-open" data-id="${L.id}">▶ Open</button></div>`).join('') : '<div class="small muted" style="padding:8px 0">No recordings yet. Tap Record class when class starts.</div>'}
+          ${recs.length > 5 ? `<a class="small" href="#lectures" style="font-weight:700">See all ${recs.length}</a>` : ''}
+          <button class="scrow" style="width:100%;border-left:0;border-right:0;border-top:0;background:none;text-align:left" data-a="att-all" data-cls="${c.id}"><span class="scic">📎</span><span style="flex:1"><b>Notes &amp; files</b><br><span class="small muted">${files} item${files === 1 ? '' : 's'}</span></span></button>
+        </div>
+      </div>
+    </div>
+    <div class="addbar" style="grid-column:1/-1"><button class="addbar-main" data-a="add-any" data-subj="${esc(c.name)}"><span class="addplus">+</span><span>Add to ${esc(c.name)}… “lab report due monday”</span></button><button class="addbar-mic" aria-label="Say it" data-a="add-any-mic" data-subj="${esc(c.name)}">${I(IC.mic, 26)}</button></div>
   </div>`;
 };
 
@@ -1623,7 +1875,7 @@ V.settings = () => {
       ${listEditor('morning', 'Morning routine', 'One per line')}
       ${listEditor('bag', 'Bag check', 'One per line')}</div>
     <div class="card" style="grid-column:1/-1"><h2>Sync with his computer</h2>${syncPanel()}</div>
-    <div class="card" style="gap:10px"><h2>Screen</h2><label class="row" style="gap:12px;font-weight:600"><input type="checkbox" data-a="split-pref" ${S.settings.splitOpen !== false ? 'checked' : ''} style="width:26px;height:26px"> Open pages side by side in landscape</label><div class="small muted">When on, opening another page splits the screen. Use ⤢ or ✕ on each side to go back to one page.</div></div>
+    <div class="card" style="gap:10px"><h2>Screen</h2><label class="row" style="gap:12px;font-weight:600"><input type="checkbox" data-a="split-pref" ${S.settings.splitOpen === true ? 'checked' : ''} style="width:26px;height:26px"> Open pages side by side in landscape</label><div class="small muted">When on, opening another page splits the screen. Use ⤢ or ✕ on each side to go back to one page.</div></div>
     <div class="card" style="gap:10px"><h2>Goals</h2><div class="small muted">What he wants to achieve. The AI tutor uses these to motivate him.</div>
       <div class="list">${S.settings.goals.map((g, i) => `<div class="item"><span class="n">${esc(g)}</span><button class="iconbtn" aria-label="Remove goal" data-a="goal-del" data-i="${i}">${I(IC.x, 16)}</button></div>`).join('') || '<div class="small muted">No goals yet.</div>'}</div>
       <div class="row" style="gap:8px"><input type="text" id="goalin" placeholder="e.g. Get a B+ in Biology this semester">${mic('#goalin')}<button class="btn sm" data-a="goal-add">Add</button></div></div>
@@ -1701,7 +1953,6 @@ const Sync = {
 // ---------- render ----------
 function render() {
   const nav = document.getElementById('nav');
-  const MAIN = ['today', 'classes', 'homework', 'notes', 'calendar'];
   const extraOn = !MAIN.includes(route);
   nav.innerHTML = NAV.map(([k, n, ic]) => `<a href="#${k}" class="${isOpen(k) ? 'on' : ''} ${MAIN.includes(k) ? '' : 'extra'}" ${route === k ? 'aria-current="page"' : ''}>${I(ic, 26)}<span>${n}</span></a>`).join('')
     + `<button class="more ${extraOn ? 'on' : ''}" data-a="navmore" aria-label="More pages">${I('<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>', 26)}<span>More</span></button>`;
@@ -1716,26 +1967,41 @@ function render() {
   document.body.classList.toggle('home', !split && route === 'today');
   document.body.classList.toggle('recfit', !split && route === 'record' && !REC.saving);
   const inGame = route === 'learn' && learnState.mode;
-  const fabHTML = (inGame || ['today', 'learn', 'record', 'lectures', 'tutor', 'calendar', 'settings', 'classes', 'files', 'notes', 'diary', 'timelog'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
+  const fabHTML = (inGame || ['today', 'school', 'learn', 'record', 'lectures', 'tutor', 'calendar', 'settings', 'classes', 'files', 'notes', 'diary', 'timelog'].includes(route) ? '' : `<button class="fab" data-a="add-menu">${I(IC.plus, 28)} Add</button>`);
   if (split) {
     const nm = (r) => (NAV.find((n) => n[0] === r) || [r, r])[1];
     const bar = (side, r) => `<div class="panebar"><b>${esc(nm(r))}</b><span style="flex:1"></span><button class="panebtn" data-a="pane-full" data-side="${side}" aria-label="Full screen ${esc(nm(r))}">⤢ Full screen</button><button class="panebtn" data-a="pane-close" data-side="${side}" aria-label="Close ${esc(nm(r))}">✕</button></div>`;
     const leftHTML = V[SPLIT.left]();
     document.getElementById('main').innerHTML = `<div class="splitwrap" style="grid-template-columns:${SPLIT.pct}fr 14px ${100 - SPLIT.pct}fr"><section class="pane">${bar('L', SPLIT.left)}<div class="panebody">${leftHTML}</div></section><div class="divider" data-a="divider" aria-label="Drag to resize"><i></i></div><section class="pane">${bar('R', route)}<div class="panebody">${(V[route] || V.today)()}</div></section></div>`;
-  } else document.getElementById('main').innerHTML = (V[route] || V.today)() + fabHTML;
+  } else document.getElementById('main').innerHTML = backBar() + (V[route] || V.today)() + fabHTML;
   if (paperPg || isOpen('calendar')) requestAnimationFrame(() => document.querySelectorAll('textarea.hand').forEach(growHand));
   if (isOpen('today')) { paintTimer(); tickClock(); }
   const qf = document.querySelector('#main [data-form=qa]'); if (qf) qaPaint(qf);
   if (isOpen('classes') && CLSF) { const cc = document.querySelector(`.clscard[data-cid="${CLSF}"]`); if (cc) { cc.classList.add('focus'); setTimeout(() => cc.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30); } }
 }
+const BACK = [];
+let goingBack = false;
+function goBack() {
+  if (document.querySelector('.overlay')) { closeOverlay(); return 'closed'; }
+  if (route === 'today' && !BACK.length) return 'exit';
+  const to = BACK.pop() || 'today'; goingBack = true; SPLIT.left = null; SPLIT.nav = true; location.hash = '#' + to; return 'back';
+}
+window.__back = goBack;
+function backBar() {
+  if (MAIN.includes(route)) return '';
+  const to = BACK[BACK.length - 1] || 'today', nm = (NAV.find((n) => n[0] === to) || [0, 'Home'])[1];
+  return `<button class="backbar" data-a="go-back">${I(IC.back, 22)} Back to ${esc(nm)}</button>`;
+}
 function go() {
   const r = (location.hash || '#today').slice(1);
   const prev = route, next = V[r] ? r : 'today';
   if (SPLIT.nav) SPLIT.nav = false;
-  else if (S.settings.splitOpen !== false && landscapeNow() && prev && prev !== next && prev !== 'today' && next !== 'today' && ![prev, next].some((p) => p === 'diary' || p === 'timelog')) {
+  else if (S.settings.splitOpen === true && landscapeNow() && prev && prev !== next && prev !== 'today' && next !== 'today' && ![prev, next].some((p) => p === 'diary' || p === 'timelog')) {
     if (SPLIT.left === next) SPLIT.left = prev;          // opening the page already on the left: swap sides
     else if (!SPLIT.left) SPLIT.left = prev;             // first split: the page you were on goes left
   } else if (next === 'today') SPLIT.left = null;
+  if (goingBack) goingBack = false; else if (prev && prev !== next) { BACK.push(prev); if (BACK.length > 30) BACK.shift(); }
+  if (next === 'today') BACK.length = 0;
   route = next; closeOverlay();
   if (!isOpen('learn')) { clearInterval(G.h); learnState.mode = null; learnState.deck = null; }
   if (!isOpen('lectures')) lecSel = null;
@@ -1777,7 +2043,8 @@ document.addEventListener('click', (e) => {
   const a = el.dataset.a, t = el.dataset.t && S.tasks.find((x) => x.id === el.dataset.t);
   const deck = learnState.deck && deckById(learnState.deck);
   switch (a) {
-    case 'add-menu': openAddMenu(); break;
+    case 'add-menu': openAdd(false); break;
+    case 'add-menu-old': openAddMenu(); break;
     case 'add-hw': openAddHW(); break;
     case 'add-card': openAddCard(); break;
     case 'add-ev': openAddEvent(); break;
@@ -1797,6 +2064,24 @@ document.addEventListener('click', (e) => {
     case 'open-timelog': pageDate = el.dataset.d || todayStr(); location.hash = '#timelog'; break;
     case 'pg-day': { const d = new Date(pageDate + 'T00:00'); d.setDate(d.getDate() + +el.dataset.n); pageDate = dstr(d); render(); break; }
     case 'pg-today': pageDate = todayStr(); render(); break;
+    case 'go-back': goBack(); break;
+    case 'add-any': openAdd(false, { subject: el.dataset.subj }); break;
+    case 'add-any-mic': openAdd(true, { subject: el.dataset.subj }); break;
+    case 'add-kind': ADD.kind = el.dataset.v; ADD.manual.kind = true; if (ADD.kind === 'alarm' && !ADD.time) ADD.time = '07:00'; addRepaint(); break;
+    case 'add-subj': ADD.subject = el.dataset.v; ADD.manual.subject = true; addRepaint(); break;
+    case 'add-day': { const d = +el.dataset.v; ADD.days = ADD.days.includes(d) ? ADD.days.filter((x) => x !== d) : [...ADD.days, d].sort(); ADD.manual.days = true; addRepaint(); break; }
+    case 'add-remind': ADD.remind = el.dataset.v; addRepaint(); break;
+    case 'rem-new': openReminder(''); break;
+    case 'rem-edit': openReminder(el.dataset.id); break;
+    case 'rem-all': showOverlay(`<div class="row between"><h2 class="title">Alarms &amp; reminders</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>${remsSorted().map((r) => `<button class="hremmain" style="border-bottom:1px solid #E5E7EB;padding:10px 0" data-a="rem-edit" data-id="${r.id}"><span class="hremem">${r.emoji || '🔔'}</span><span><b>${fmt12(r.time)} · ${esc(r.text)}</b><br><span class="small muted">${remWhen(r)}${r.on ? '' : ' · off'}</span></span></button>`).join('')}`); break;
+    case 'rem-toggle': { const r = S.reminders.find((x) => x.id === el.dataset.id); r.on = !r.on; save(); render(); if (r.on && r.alarm && remToClock(r)) toast('Alarm set in the Clock app'); else if (!r.on && r.alarm && window.Android) toast('Off here. Also turn it off in the Clock app.'); break; }
+    case 'rem-kind': { const f = el.closest('form'); f.querySelector('[name=alarm]').value = el.dataset.v; f.querySelectorAll('[data-a=rem-kind]').forEach((b) => b.classList.toggle('on', b === el)); break; }
+    case 'rem-day': { el.classList.toggle('on'); const f = el.closest('form'); f.querySelector('[name=days]').value = [...f.querySelectorAll('[data-a=rem-day].on')].map((b) => b.dataset.d).join(','); if (f.querySelector('[name=days]').value) f.querySelector('[name=date]').value = ''; break; }
+    case 'rem-del': if (confirmLite(el)) { S.reminders = S.reminders.filter((x) => x.id !== el.dataset.id); save(); closeOverlay(); render(); toast('Deleted. If it was in the Clock app, delete it there too.'); } break;
+    case 'h-done': { const x = mydayOf(todayStr()), i = +el.dataset.i; x.tasks[i].done = !x.tasks[i].done; save(); render(); if (x.tasks[i].done) toast(x.tasks.every((t) => t.t.trim() && t.done) ? 'All 3 done! 🎉' : 'Nice! One down.'); break; }
+    case 'cal-today-go': calSel = todayStr(); calMonth = new Date(); calMonth.setDate(1); break;
+    case 'sc-pick': schoolSel = el.dataset.id; render(); break;
+    case 'sc-add': openAdd(false, { subject: el.dataset.name }); break;
     case 'md-done': { const x = mydayOf(calSel), i = +el.dataset.i, t = x.tasks[i]; t.done = !t.done; save(); render(); if (t.done && !t.took) { const f = document.querySelector(`[data-md="${i}:took"]`); if (f) { f.focus(); toast('Nice! How long did it really take?'); } } break; }
     case 'md-chk': { const x = mydayOf(calSel); x.checks[el.dataset.k] = !x.checks[el.dataset.k]; save(); render(); break; }
     case 'pg-done': { clearTimeout(pageSaveT); save(); calSel = pageDate; const dd = new Date(pageDate + 'T00:00'); calMonth = new Date(dd.getFullYear(), dd.getMonth(), 1); SPLIT.left = null; SPLIT.nav = true; location.hash = '#calendar'; break; }
@@ -1879,7 +2164,7 @@ document.addEventListener('click', (e) => {
     case 'lec-note': { const L = S.lectures.find((x) => x.id === lecSel); const n = { id: uid(), title: L.title, text: 'Summary:\n' + L.sum.summary.map((t) => '- ' + t).join('\n') + (L.sum.important.length ? '\n\nImportant:\n' + L.sum.important.map((t) => '- ' + t).join('\n') : '') + (L.sum.terms.length ? '\n\nTerms:\n' + L.sum.terms.map((t) => t.q + ' - ' + t.a).join('\n') : ''), updated: Date.now() }; S.notes.push(n); noteSel = n.id; save(); toast('Saved to Notes'); location.hash = '#notes'; break; }
     case 'lec-cards': { const L = S.lectures.find((x) => x.id === lecSel); const d = { id: uid(), name: L.title, cards: L.sum.terms.map((t) => ({ id: uid(), q: t.q, a: t.a, box: 1, right: 0, missed: 0 })), best: { match: 0, speed: 0 } }; S.decks.push(d); lastDeck = d.id; save(); toast(d.cards.length + ' flashcards made'); learnState.deck = d.id; location.hash = '#learn'; break; }
     case 'lec-hw': { const L = S.lectures.find((x) => x.id === lecSel); const c = S.settings.schedule.find((x) => x.id === L.classId); openAddHW(c ? c.name : ''); const i = document.querySelector('.overlay [data-qa-text]'); if (i) { i.value = L.sum.homework[+el.dataset.i].slice(0, 120); qaParse(i); } break; }
-    case 'navmore': { const MAIN = ['today', 'classes', 'homework', 'notes', 'calendar'];
+    case 'navmore': {
       showOverlay(`<div class="row between"><h2 class="title">More</h2><button class="iconbtn" aria-label="Close" data-a="ovl-close">${I(IC.x)}</button></div>
         <div class="moregrid">${NAV.filter(([k]) => !MAIN.includes(k)).map(([k, n, ic]) => `<a href="#${k}" class="moretile ${route === k ? 'on' : ''}" data-a="ovl-close">${I(ic, 30)}<span>${n}</span></a>`).join('')}</div>`); break; }
     case 'cls-add': { const c = { id: uid(), name: 'New class', time: '08:00', end: '', days: [1, 2, 3, 4, 5] }; S.settings.schedule.push(c); save(); render();
@@ -2034,6 +2319,14 @@ document.addEventListener('submit', (e) => {
     if (f.closest('.overlay')) closeOverlay();
     render(); return;
   }
+  if (kind === 'addany') { addSave(); return; }
+  if (kind === 'rem') {
+    const id = f.dataset.id; let r = S.reminders.find((x) => x.id === id);
+    if (!r) { r = { id: uid(), on: true }; S.reminders.push(r); }
+    r.text = (fd.get('text') || '').trim() || 'Reminder'; r.time = fd.get('time'); r.alarm = fd.get('alarm') === '1'; r.emoji = r.alarm ? '⏰' : (r.emoji && r.emoji !== '⏰' ? r.emoji : '🔔');
+    r.days = (fd.get('days') || '').split(',').filter((v) => v !== '').map(Number); r.date = r.days.length ? '' : (fd.get('date') || todayStr()); r.on = true;
+    save(); closeOverlay(); render(); toast('Saved' + (r.alarm && remToClock(r) ? ' · also in the Clock app' : '')); return;
+  }
   if (kind === 'qa') {
     const raw = (fd.get('qtext') || '').trim(); if (!raw) return;
     const type = STEP_TEMPLATES[QA.type] ? QA.type : 'other';
@@ -2088,6 +2381,9 @@ document.addEventListener('change', (e) => {
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (el.classList && el.classList.contains('hand')) growHand(el);
+  if (el.matches && el.matches('[data-addtext]')) { growHand(el); addParse(el.value); addRepaint(); return; }
+  if (el.dataset.addf) { const k = el.dataset.addf; ADD[k] = el.value; if (k === 'date' || k === 'time') ADD.manual[k] = true; return; }
+  if (el.dataset.h3) { mydayOf(todayStr()).tasks[+el.dataset.h3].t = el.value; pageSave(); return; }
   if (el.dataset.md) {
     const x = mydayOf(calSel), k = el.dataset.md;
     if (k === 'mind') x.mind = el.value; else { const [i, f] = k.split(':'); const t = x.tasks[+i]; t[f] = el.value; if (f !== 't') { const g = document.getElementById('mdgap' + i); if (g) g.innerHTML = mydayGap(t); } }
@@ -2115,6 +2411,8 @@ document.addEventListener('pointerdown', (e) => {
 window.addEventListener('resize', () => { if (document.body.classList.contains('paperfull')) growAll(); });
 document.addEventListener('keydown', (e) => {
   const el = e.target; if (e.key !== 'Enter' || e.isComposing) return;
+  if (el.matches && el.matches('[data-addtext]')) { e.preventDefault(); addSave(); return; }
+  if (el.dataset && el.dataset.h3 != null) { e.preventDefault(); const n = document.querySelector(`[data-h3="${+el.dataset.h3 + 1}"]`); if (n) n.focus(); else el.blur(); return; }
   if (el.classList && (el.classList.contains('hand') || el.classList.contains('mdtime'))) { e.preventDefault(); const all = [...document.querySelectorAll('[data-form=paper] .hand, [data-form=paper] .mdtime')]; const n = all[all.indexOf(el) + 1]; if (n) n.focus(); else el.blur(); return; }
   // Flashcards: Enter on the front jumps to the back
   if (el.name === 'q' && el.closest('[data-form=addcard]')) { e.preventDefault(); el.closest('form').querySelector('[name=a]').focus(); return; }
